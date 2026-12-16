@@ -1,0 +1,6 @@
+# Development and test tooling (installs runtime dependencies too)
+-r requirements.txt
+pytest==9.2.0
+# Starlette's TestClient now prefers httpx2 (httpx triggers a deprecation warning)
+httpx2==2.18.1
+ruff==0.17.7

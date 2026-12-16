@@ -1,0 +1,1 @@
+"""HealthGrid backend application package."""

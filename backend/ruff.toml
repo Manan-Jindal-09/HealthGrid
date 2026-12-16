@@ -1,0 +1,10 @@
+target-version = "py312"
+line-length = 100
+extend-exclude = ["venv", "alembic/versions"]
+
+[lint]
+# pycodestyle, pyflakes, isort, bugbear, pyupgrade, simplify, blind-except
+select = ["E", "F", "I", "B", "UP", "SIM", "BLE"]
+
+[lint.isort]
+known-first-party = ["app"]

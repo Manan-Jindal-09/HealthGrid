@@ -1,0 +1,75 @@
+"""HealthGrid FastAPI application entry point.
+
+Run from the ``backend`` directory:
+    uvicorn app.main:app --reload
+"""
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api_router import api_router
+from app.core.config import get_settings
+from app.core.exceptions import register_exception_handlers
+from app.core.logging_config import configure_logging
+from app.core.redis_client import close_redis
+from app.database.connection import engine
+from app.modules.health.router import root_router
+
+logger = logging.getLogger("healthgrid")
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()
+    logger.info(
+        "Starting %s v%s (%s)", settings.app_name, settings.app_version, settings.environment
+    )
+    yield
+    close_redis()
+    engine.dispose()
+    logger.info("Shutdown complete")
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    configure_logging(settings.debug)
+
+    app = FastAPI(
+        title=settings.app_name,
+        version=settings.app_version,
+        description=(
+            "Unified Healthcare Resource Intelligence & Emergency Coordination Platform. "
+            "All hospital, patient and ambulance data in development is synthetic."
+        ),
+        docs_url="/docs",
+        redoc_url="/redoc",
+        openapi_url="/openapi.json",
+        lifespan=lifespan,
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=True,  # refresh token travels in an httpOnly cookie (Stage 2)
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
+        expose_headers=["X-API-Version"],
+    )
+
+    @app.middleware("http")
+    async def add_api_version_header(request: Request, call_next) -> Response:  # type: ignore[no-untyped-def]
+        response: Response = await call_next(request)
+        response.headers["X-API-Version"] = settings.api_version
+        return response
+
+    register_exception_handlers(app)
+    app.include_router(root_router)
+    app.include_router(api_router, prefix=settings.api_prefix)
+    return app
+
+
+app = create_app()
