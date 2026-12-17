@@ -10,14 +10,15 @@ and ``users.hospital_id`` is only ever set here, from the new hospital's id.
 import logging
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
-from geoalchemy2.elements import WKTElement
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, and_, exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import rate_limit
 from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError
+from app.core.geo import geography_point, point
 from app.core.pagination import Page, PageParams, build_page, count_rows
 from app.core.permissions import UserRole
 from app.core.security import hash_password
@@ -30,13 +31,20 @@ from app.database.models import (
     HospitalType,
     HospitalVerificationReview,
     HospitalVerificationStatus,
+    OperationalStatus,
     OwnershipType,
+    ResourceCategory,
+    ResourceVerificationStatus,
     Specialist,
+    SpecialistAvailability,
+    TrackingMode,
     User,
 )
 from app.modules.auth.service import REGISTER_LIMIT_PER_IP
 from app.modules.hospitals.schemas import (
     IDENTITY_FIELDS,
+    CategoryAvailability,
+    HospitalDiscoveryItem,
     HospitalPrivate,
     HospitalPublic,
     HospitalRegisterRequest,
@@ -46,6 +54,8 @@ from app.modules.hospitals.schemas import (
     ResubmitRequest,
     SortOrder,
 )
+from app.modules.resources.catalogue import CATEGORY_LABELS, CATEGORY_ORDER
+from app.modules.resources.freshness import FreshnessStatus, freshness_of
 
 logger = logging.getLogger("healthgrid.hospitals")
 
@@ -58,11 +68,6 @@ IDENTITY_EDITABLE_STATUSES = frozenset(
 
 def _now() -> datetime:
     return datetime.now(UTC)
-
-
-def point(latitude: float, longitude: float) -> WKTElement:
-    """WGS84 point. WKT order is (longitude latitude)."""
-    return WKTElement(f"POINT({longitude} {latitude})", srid=4326)
 
 
 # ---------------------------------------------------------------------------
@@ -367,19 +372,25 @@ def get_public_hospital(db: Session, hospital_id: uuid.UUID) -> Hospital:
     return hospital
 
 
-def list_public_hospitals(
-    db: Session,
-    params: PageParams,
+def _distance_expr(latitude: float, longitude: float) -> Any:
+    """Metres from the given point along the WGS84 spheroid (PostGIS geography)."""
+    return func.ST_Distance(Hospital.location, geography_point(latitude, longitude))
+
+
+def _apply_discovery_filters(
+    statement: Select[Any],
     *,
-    q: str | None = None,
-    city: str | None = None,
-    state: str | None = None,
-    hospital_type: HospitalType | None = None,
-    ownership_type: OwnershipType | None = None,
-    emergency_services: bool | None = None,
-    sort: SortOrder = "name",
-) -> Page[HospitalPublic]:
-    statement = _public_hospitals()
+    q: str | None,
+    city: str | None,
+    state: str | None,
+    hospital_type: HospitalType | None,
+    ownership_type: OwnershipType | None,
+    emergency_services: bool | None,
+    department: str | None,
+    specialization: str | None,
+    resource_category: ResourceCategory | None,
+    verified_resources: bool | None,
+) -> Select[Any]:
     if q:
         pattern = f"%{q.strip()}%"
         statement = statement.where(or_(Hospital.name.ilike(pattern), Hospital.city.ilike(pattern)))
@@ -393,13 +404,235 @@ def list_public_hospitals(
         statement = statement.where(Hospital.ownership_type == ownership_type)
     if emergency_services is not None:
         statement = statement.where(Hospital.emergency_services_available.is_(emergency_services))
+    if department:
+        statement = statement.where(
+            exists().where(
+                Department.hospital_id == Hospital.id,
+                Department.is_active,
+                Department.deleted_at.is_(None),
+                Department.name.ilike(f"%{department.strip()}%"),
+            )
+        )
+    if specialization:
+        pattern = f"%{specialization.strip()}%"
+        statement = statement.where(
+            exists().where(
+                Specialist.hospital_id == Hospital.id,
+                Specialist.department_id == Department.id,
+                Specialist.is_active,
+                Specialist.deleted_at.is_(None),
+                Department.is_active,
+                Department.deleted_at.is_(None),
+                or_(Specialist.specialization.ilike(pattern), Specialist.full_name.ilike(pattern)),
+            )
+        )
+    if resource_category:
+        # Only hospitals that currently report something available in that category.
+        statement = statement.where(
+            exists().where(
+                HealthcareResource.hospital_id == Hospital.id,
+                HealthcareResource.is_active,
+                HealthcareResource.category == resource_category,
+                or_(
+                    and_(
+                        HealthcareResource.tracking_mode == TrackingMode.COUNT,
+                        HealthcareResource.available_quantity > 0,
+                    ),
+                    and_(
+                        HealthcareResource.tracking_mode == TrackingMode.STATUS,
+                        HealthcareResource.operational_status != OperationalStatus.UNAVAILABLE,
+                    ),
+                ),
+            )
+        )
+    if verified_resources:
+        statement = statement.where(
+            exists().where(
+                HealthcareResource.hospital_id == Hospital.id,
+                HealthcareResource.is_active,
+                HealthcareResource.verification_status == ResourceVerificationStatus.VERIFIED,
+            )
+        )
+    return statement
+
+
+def discovery_items(
+    db: Session, rows: list[tuple[Hospital, float | None]]
+) -> list[HospitalDiscoveryItem]:
+    """Add departments, specialist counts and per-category availability to a page of
+    hospitals with four grouped queries (no query per hospital)."""
+    ids = [hospital.id for hospital, _ in rows]
+    if not ids:
+        return []
+    departments: dict[uuid.UUID, list[str]] = {}
+    for hospital_id, name in db.execute(
+        select(Department.hospital_id, Department.name)
+        .where(
+            Department.hospital_id.in_(ids),
+            Department.is_active,
+            Department.deleted_at.is_(None),
+        )
+        .order_by(Department.name)
+    ).all():
+        departments.setdefault(hospital_id, []).append(name)
+    specialists = {
+        row.hospital_id: (row.total, row.on_duty)
+        for row in db.execute(
+            select(
+                Specialist.hospital_id,
+                func.count().label("total"),
+                func.count()
+                .filter(Specialist.availability_status == SpecialistAvailability.ON_DUTY)
+                .label("on_duty"),
+            )
+            .join(Department, Department.id == Specialist.department_id)
+            .where(
+                Specialist.hospital_id.in_(ids),
+                Specialist.is_active,
+                Specialist.deleted_at.is_(None),
+                Department.is_active,
+                Department.deleted_at.is_(None),
+            )
+            .group_by(Specialist.hospital_id)
+        ).all()
+    }
+    resource = HealthcareResource
+    summary_rows = db.execute(
+        select(
+            resource.hospital_id,
+            resource.category,
+            func.count().label("resource_count"),
+            func.coalesce(func.sum(resource.total_quantity), 0).label("total"),
+            func.coalesce(func.sum(resource.available_quantity), 0).label("available"),
+            func.count()
+            .filter(resource.operational_status == OperationalStatus.OPERATIONAL)
+            .label("operational"),
+            func.count()
+            .filter(resource.verification_status == ResourceVerificationStatus.VERIFIED)
+            .label("verified"),
+            func.min(resource.last_updated_at).label("oldest"),
+            func.max(resource.last_updated_at).label("newest"),
+            func.bool_and(resource.tracking_mode == TrackingMode.STATUS).label("all_status"),
+        )
+        .where(resource.hospital_id.in_(ids), resource.is_active)
+        .group_by(resource.hospital_id, resource.category)
+    ).all()
+    now = datetime.now(UTC)
+    summaries: dict[uuid.UUID, list[CategoryAvailability]] = {}
+    newest: dict[uuid.UUID, datetime] = {}
+    for row in sorted(summary_rows, key=lambda r: CATEGORY_ORDER.index(r.category)):
+        never_reported = row.oldest is None
+        summaries.setdefault(row.hospital_id, []).append(
+            CategoryAvailability(
+                category=row.category,
+                label=CATEGORY_LABELS[row.category],
+                tracking_mode=TrackingMode.STATUS if row.all_status else TrackingMode.COUNT,
+                resource_count=row.resource_count,
+                total_quantity=row.total,
+                available_quantity=row.available,
+                operational_count=row.operational,
+                verified_count=row.verified,
+                oldest_update_at=row.oldest,
+                freshness_status=FreshnessStatus.UNKNOWN
+                if never_reported
+                else freshness_of(row.oldest, now=now),
+            )
+        )
+        if row.newest is not None and (
+            row.hospital_id not in newest or row.newest > newest[row.hospital_id]
+        ):
+            newest[row.hospital_id] = row.newest
+    items = []
+    for hospital, distance_m in rows:
+        total, on_duty = specialists.get(hospital.id, (0, 0))
+        items.append(
+            HospitalDiscoveryItem(
+                **HospitalPublic.model_validate(hospital).model_dump(),
+                distance_km=round(distance_m / 1000, 2) if distance_m is not None else None,
+                departments=departments.get(hospital.id, []),
+                specialist_count=total,
+                on_duty_specialist_count=on_duty,
+                resource_summary=summaries.get(hospital.id, []),
+                last_resource_update_at=newest.get(hospital.id),
+            )
+        )
+    return items
+
+
+def list_public_hospitals(
+    db: Session,
+    params: PageParams,
+    *,
+    q: str | None = None,
+    city: str | None = None,
+    state: str | None = None,
+    hospital_type: HospitalType | None = None,
+    ownership_type: OwnershipType | None = None,
+    emergency_services: bool | None = None,
+    department: str | None = None,
+    specialization: str | None = None,
+    resource_category: ResourceCategory | None = None,
+    verified_resources: bool | None = None,
+    latitude: float | None = None,
+    longitude: float | None = None,
+    radius_km: float | None = None,
+    sort: SortOrder | None = None,
+) -> Page[HospitalDiscoveryItem]:
+    """Approved, active hospitals only. With a location, results carry ``distance_km``
+    and are sorted nearest first (unless another sort is requested)."""
+    has_location = latitude is not None and longitude is not None
+    distance = _distance_expr(latitude, longitude) if has_location else None  # type: ignore[arg-type]
+    statement = _apply_discovery_filters(
+        _public_hospitals(),
+        q=q,
+        city=city,
+        state=state,
+        hospital_type=hospital_type,
+        ownership_type=ownership_type,
+        emergency_services=emergency_services,
+        department=department,
+        specialization=specialization,
+        resource_category=resource_category,
+        verified_resources=verified_resources,
+    )
+    if has_location and radius_km is not None:
+        statement = statement.where(
+            func.ST_DWithin(
+                Hospital.location,
+                geography_point(latitude, longitude),  # type: ignore[arg-type]
+                radius_km * 1000,
+            )
+        )
     total = count_rows(db, statement)
-    order = {
-        "name": (Hospital.name, Hospital.id),
-        "city": (Hospital.city, Hospital.name, Hospital.id),
-        "recent": (Hospital.verified_at.desc(), Hospital.id),
-    }[sort]
-    hospitals = db.scalars(
+    sort = sort or ("distance" if has_location else "name")
+    if sort == "distance" and distance is not None:
+        order: tuple[Any, ...] = (distance, Hospital.id)
+    elif sort == "city":
+        order = (Hospital.city, Hospital.name, Hospital.id)
+    elif sort == "recent":
+        order = (Hospital.verified_at.desc(), Hospital.id)
+    else:
+        order = (Hospital.name, Hospital.id)
+    if distance is not None:
+        statement = statement.add_columns(distance.label("distance_m"))
+    rows = db.execute(
         statement.order_by(*order).offset(params.offset).limit(params.page_size)
     ).all()
-    return build_page([HospitalPublic.model_validate(h) for h in hospitals], total, params)
+    pairs = [(row[0], row[1] if distance is not None else None) for row in rows]
+    return build_page(discovery_items(db, pairs), total, params)
+
+
+def get_public_detail(
+    db: Session,
+    hospital_id: uuid.UUID,
+    *,
+    latitude: float | None = None,
+    longitude: float | None = None,
+) -> HospitalDiscoveryItem:
+    hospital = get_public_hospital(db, hospital_id)
+    distance_m = None
+    if latitude is not None and longitude is not None:
+        distance_m = db.scalar(
+            select(_distance_expr(latitude, longitude)).where(Hospital.id == hospital.id)
+        )
+    return discovery_items(db, [(hospital, distance_m)])[0]

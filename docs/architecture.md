@@ -30,7 +30,7 @@ backend process sharing one PostgreSQL/PostGIS database and one Redis instance.
 
 | Portal | Users | Route prefix | Delivered |
 |---|---|---|---|
-| Patient Portal | patients, families | `/patient` | Stage 4 (+6, +7) |
+| Patient Portal | patients, families | `/patient` | Stage 4 ✅ (+6, +7) |
 | Hospital Portal | hospital admins | `/hospital` | Stage 3 ✅ |
 | Verification area (limited, not a portal) | verification staff | `/verification` | Stage 3 ✅ |
 | Ambulance Operator View | ambulance crews | `/operator` | Stage 7 |
@@ -118,6 +118,14 @@ Each module under `backend/app/modules/<name>/` contains:
 | AD-34 | Audit tables are append-only: no API routes plus a database trigger rejecting UPDATE/DELETE | History cannot be rewritten through the app or by accident. |
 | AD-35 | Other hospitals' child records answer 404, not 403 | Ids of other hospitals' records cannot be probed. |
 | AD-36 | Hospital Portal and verification pages are lazy-loaded routes | Keeps the first download small (main chunk under 500 kB). |
+| AD-37 | Emergency request state machine (submitted → pending_hospital_review → accepted/declined; accepted → completed; cancel; expire) with row locks and an append-only history | A submitted request is never shown as accepted; simultaneous cancel/decline cannot both win. |
+| AD-38 | Client-generated `Idempotency-Key` with `UNIQUE (patient_id, idempotency_key)` | Double clicks and network retries never create duplicate requests. |
+| AD-39 | Lazy expiry: overdue open requests are expired (with history) when their scope is read or changed | No background worker needed yet; Stage 5 may add a scheduler. |
+| AD-40 | Medical details reach a hospital only as a per-request snapshot with explicit consent | Data minimisation; what was shared stays auditable. |
+| AD-41 | Unassigned requests are visible to no hospital; the patient chooses (no automatic matching) | Matching and recommendations are Stage 6; no uncontrolled broadcast of patient data. |
+| AD-42 | Discovery extends `GET /api/hospitals` (filters, PostGIS distance, per-category summaries in grouped queries) | One public API, no N+1 queries, no patient data stored. |
+| AD-43 | Patient location: asked only on a button press, kept in memory for the session, rounded to ~100 m for searches, stored only if saved in the profile | Location privacy without blocking use. |
+| AD-44 | Polling (20–30 s, only while visible and active) instead of WebSockets | Reliable status updates now; replaced by WebSockets in Stage 5. |
 
 ## 6. Request flow (Stage 1)
 
@@ -285,7 +293,24 @@ COMMIT
 The UI uses clock icons for freshness and shield icons for verification, with spoken
 prefixes ("Data freshness:", "Verification:"), so the two are never confused.
 
-## 10. Interoperability (future)
+## 10. Patient portal and emergency requests (Stage 4)
+
+```
+create (patient) ──► submitted ──select hospital──► pending_hospital_review ──accept──► accepted ──complete──► completed
+   (with hospital_id: both steps     │                     ├──decline (reason)──► declined
+    in the same transaction)         │                     └──(no answer in time)──► expired
+                                     └──(no hospital in time)──► expired
+cancel (patient): submitted | pending_hospital_review | accepted ──► cancelled
+```
+
+- Every change: `SELECT … FOR UPDATE`, transition check (409 otherwise), history row, commit.
+- Patients see only their own requests (`patient_id` from the account); hospitals only
+  requests sent to them; other ids are 404. Verification staff and operators have no access.
+- The hospital sees the patient's name, contact phone, exact location and distance, and
+  medical details only if shared. Public endpoints never include patient data.
+- Request creation is rate-limited (10/h) and capped at 3 open requests per patient.
+
+## 11. Interoperability (future)
 
 Tables keep `external_id` columns so hospitals, departments, specialists and resources
 can later map to HL7 FHIR `Organization`, `HealthcareService`, `PractitionerRole` and

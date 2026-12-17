@@ -199,6 +199,7 @@ class ResourcePublic(BaseModel):
     description: str | None
     unit: str
     total_quantity: int | None = Field(description="null for facilities tracked by status.")
+    occupied_quantity: int | None = Field(description="null for facilities tracked by status.")
     available_quantity: int | None = Field(description="null for facilities tracked by status.")
     operational_status: OperationalStatus | None
     verification_status: ResourceVerificationStatus

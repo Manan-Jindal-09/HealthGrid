@@ -505,6 +505,17 @@ changing its scope. Details live in `docs/architecture.md` and `docs/api_documen
 - **Password reset:** no email service is configured yet. In development the reset link is
   shown on screen and labelled "no email was sent"; this is disabled outside development.
 
+### Module 4 — Patient emergency requests and hospital discovery (Stage 4, complete)
+
+- Patient Portal: dashboard, profile (with completion hint; medical details optional),
+  hospital search with filters and distance, hospital details, OpenStreetMap map, guided
+  7-step request form, request list and tracking with cancellation.
+- Request statuses: submitted, pending_hospital_review, accepted, declined, cancelled,
+  completed, expired. Priority is self-reported and labelled as such everywhere.
+- Hospitals review requests sent to them (accept with note, decline with reason, complete).
+- No automatic hospital matching, recommendation, triage or ambulance dispatch yet (Stages
+  6–7). Live updates use polling until the Stage 5 WebSocket layer.
+
 ### Modules 2 and 3 — Hospitals, verification and resources (Stage 3, complete)
 
 - Hospital registration (`POST /api/auth/register/hospital`) creates a new hospital

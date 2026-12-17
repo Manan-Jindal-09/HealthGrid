@@ -324,5 +324,97 @@ CREATE TRIGGER trg_resource_verification_reviews_append_only BEFORE UPDATE OR DE
 
 UPDATE alembic_version SET version_num='0003' WHERE alembic_version.version_num = '0002';
 
+-- Running upgrade 0003 -> 0004
+
+ALTER TABLE patients ADD COLUMN address_line VARCHAR(255);
+
+ALTER TABLE patients ADD COLUMN city VARCHAR(100);
+
+ALTER TABLE patients ADD COLUMN state VARCHAR(100);
+
+ALTER TABLE patients ADD COLUMN postal_code VARCHAR(16);
+
+ALTER TABLE patients ADD COLUMN medical_notes TEXT;
+
+CREATE TYPE emergency_request_type AS ENUM ('general_emergency', 'icu_requirement', 'hospital_admission', 'oxygen_support', 'ventilator_support', 'diagnostic_assistance', 'other');
+
+CREATE TYPE emergency_priority AS ENUM ('critical', 'high', 'medium', 'low');
+
+CREATE TYPE emergency_request_status AS ENUM ('submitted', 'pending_hospital_review', 'accepted', 'declined', 'cancelled', 'completed', 'expired');
+
+CREATE TABLE emergency_requests (
+    id UUID DEFAULT gen_random_uuid() NOT NULL, 
+    request_number VARCHAR(20) NOT NULL, 
+    patient_id UUID NOT NULL, 
+    hospital_id UUID, 
+    request_type emergency_request_type NOT NULL, 
+    priority emergency_priority NOT NULL, 
+    status emergency_request_status DEFAULT 'submitted' NOT NULL, 
+    description TEXT, 
+    symptoms_summary TEXT, 
+    additional_info TEXT, 
+    required_resources JSONB DEFAULT '[]'::jsonb NOT NULL, 
+    patient_location geography(POINT,4326) NOT NULL, 
+    location_address VARCHAR(255), 
+    contact_phone VARCHAR(32) NOT NULL, 
+    shares_medical_info BOOLEAN DEFAULT false NOT NULL, 
+    shared_age_years SMALLINT, 
+    shared_sex patient_sex, 
+    shared_blood_group blood_group, 
+    shared_medical_notes TEXT, 
+    idempotency_key VARCHAR(64), 
+    hospital_note TEXT, 
+    decline_reason TEXT, 
+    cancellation_reason TEXT, 
+    responded_at TIMESTAMP WITH TIME ZONE, 
+    responded_by UUID, 
+    expires_at TIMESTAMP WITH TIME ZONE, 
+    closed_at TIMESTAMP WITH TIME ZONE, 
+    cancelled_at TIMESTAMP WITH TIME ZONE, 
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    CONSTRAINT pk_emergency_requests PRIMARY KEY (id), 
+    CONSTRAINT ck_emergency_requests_reviewed_requests_have_hospital CHECK (status IN ('submitted', 'cancelled', 'expired') OR hospital_id IS NOT NULL), 
+    CONSTRAINT ck_emergency_requests_decline_has_reason CHECK (status <> 'declined' OR decline_reason IS NOT NULL), 
+    CONSTRAINT ck_emergency_requests_cancel_has_timestamp CHECK (status <> 'cancelled' OR cancelled_at IS NOT NULL), 
+    CONSTRAINT ck_emergency_requests_required_resources_is_array CHECK (jsonb_typeof(required_resources) = 'array'), 
+    CONSTRAINT ck_emergency_requests_shared_age_range CHECK (shared_age_years IS NULL OR shared_age_years BETWEEN 0 AND 130), 
+    CONSTRAINT fk_emergency_requests_hospital_id_hospitals FOREIGN KEY(hospital_id) REFERENCES hospitals (id), 
+    CONSTRAINT fk_emergency_requests_patient_id_patients FOREIGN KEY(patient_id) REFERENCES patients (id), 
+    CONSTRAINT fk_emergency_requests_responded_by_users FOREIGN KEY(responded_by) REFERENCES users (id), 
+    CONSTRAINT uq_emergency_requests_request_number UNIQUE (request_number), 
+    CONSTRAINT uq_emergency_requests_patient_idempotency UNIQUE (patient_id, idempotency_key)
+);
+
+CREATE INDEX idx_emergency_requests_patient_location ON emergency_requests USING gist (patient_location);
+
+CREATE INDEX ix_emergency_requests_patient_id ON emergency_requests (patient_id);
+
+CREATE INDEX ix_emergency_requests_patient_created ON emergency_requests (patient_id, created_at);
+
+CREATE INDEX ix_emergency_requests_hospital_status ON emergency_requests (hospital_id, status);
+
+CREATE INDEX ix_emergency_requests_status_expires ON emergency_requests (status, expires_at);
+
+CREATE TABLE emergency_request_history (
+    id BIGINT GENERATED ALWAYS AS IDENTITY, 
+    emergency_request_id UUID NOT NULL, 
+    previous_status emergency_request_status, 
+    new_status emergency_request_status NOT NULL, 
+    changed_by UUID, 
+    actor_role user_role, 
+    change_reason TEXT, 
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    CONSTRAINT pk_emergency_request_history PRIMARY KEY (id), 
+    CONSTRAINT fk_emergency_request_history_changed_by_users FOREIGN KEY(changed_by) REFERENCES users (id), 
+    CONSTRAINT fk_emergency_request_history_emergency_request_id_emerg_7dee FOREIGN KEY(emergency_request_id) REFERENCES emergency_requests (id)
+);
+
+CREATE INDEX ix_emergency_request_history_request_created ON emergency_request_history (emergency_request_id, created_at);
+
+CREATE TRIGGER trg_emergency_request_history_append_only BEFORE UPDATE OR DELETE ON emergency_request_history FOR EACH ROW EXECUTE FUNCTION reject_audit_modification();
+
+UPDATE alembic_version SET version_num='0004' WHERE alembic_version.version_num = '0003';
+
 COMMIT;
 

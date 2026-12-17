@@ -57,7 +57,8 @@ def create_app() -> FastAPI:
         allow_credentials=True,  # the refresh token travels in an HttpOnly cookie
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         # X-Requested-With is the anti-CSRF header required by login/refresh/logout.
-        allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
+        # Idempotency-Key lets a retried emergency request return the original one.
+        allow_headers=["Authorization", "Content-Type", "X-Requested-With", "Idempotency-Key"],
         expose_headers=["X-API-Version", "Retry-After"],
     )
 

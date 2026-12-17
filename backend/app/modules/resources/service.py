@@ -111,6 +111,7 @@ def to_public(resource: HealthcareResource, *, now: datetime | None = None) -> R
         description=resource.description,
         unit=resource.unit,
         total_quantity=resource.total_quantity if counted else None,
+        occupied_quantity=resource.occupied_quantity if counted else None,
         available_quantity=resource.available_quantity if counted else None,
         operational_status=resource.operational_status,
         verification_status=resource.verification_status,

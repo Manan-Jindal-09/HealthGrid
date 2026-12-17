@@ -263,3 +263,24 @@ export interface ResourceReviewPayload {
   notes?: string
   reason?: string
 }
+
+/** GET /api/hospitals/{id}/resources: public view (no reserved/out-of-service split). */
+export interface ResourcePublic {
+  id: string
+  hospital_id: string
+  resource_type: ResourceType
+  category: ResourceCategory
+  tracking_mode: TrackingMode
+  resource_name: string
+  description: string | null
+  unit: string
+  total_quantity: number | null
+  occupied_quantity: number | null
+  available_quantity: number | null
+  operational_status: OperationalStatus | null
+  verification_status: ResourceVerificationStatus
+  freshness_status: FreshnessStatus
+  last_updated_at: string | null
+  last_verified_at: string | null
+  is_simulated: boolean
+}

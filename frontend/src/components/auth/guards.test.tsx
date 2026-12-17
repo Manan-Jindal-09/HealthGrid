@@ -38,18 +38,25 @@ describe('route guards', () => {
 
   it('shows a loading state while the session is being restored', () => {
     vi.mocked(authService.restoreSession).mockReturnValue(new Promise(() => {}))
-    renderApp('/patient/dashboard')
-    expect(screen.getByRole('status')).toHaveTextContent('Checking your session')
+    renderApp('/account')
+    expect(screen.getByText('Checking your session…')).toBeInTheDocument()
   })
 
   it.each<[UserRole, string, string]>([
-    ['patient', '/patient/dashboard', 'Patient Portal'],
     ['ambulance_operator', '/operator/dashboard', 'Ambulance Operator'],
   ])('%s can open %s', async (role, path, heading) => {
     const user = signedInAs(role)
     renderApp(path)
     expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeInTheDocument()
     expect(screen.getByText(new RegExp(`signed in as ${user.full_name}`, 'i'))).toBeInTheDocument()
+  })
+
+  it('patient can open the Patient Portal', async () => {
+    const user = signedInAs('patient')
+    const { router } = renderApp('/patient')
+    expect(await screen.findByRole('heading', { level: 1, name: `Hello, ${user.full_name}` })).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/patient/dashboard')
+    expect(screen.getByRole('navigation', { name: 'Patient Portal' })).toBeInTheDocument()
   })
 
   it('hospital_admin can open the Hospital Portal', async () => {

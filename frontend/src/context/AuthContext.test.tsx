@@ -61,7 +61,7 @@ describe('session lifecycle', () => {
     })
     signedInAsPatient()
     const { router } = renderApp('/patient/dashboard')
-    await screen.findByRole('heading', { level: 1, name: 'Patient Portal' })
+    await screen.findByRole('navigation', { name: 'Patient Portal' })
 
     act(() => captured.expire?.())
 

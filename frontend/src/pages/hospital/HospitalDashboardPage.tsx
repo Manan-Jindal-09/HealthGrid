@@ -13,6 +13,7 @@ import { PageHeader } from '../../components/ui/PageHeader'
 import { useAsyncData } from '../../hooks/useAsyncData'
 import { getMyHospital } from '../../services/hospitals.service'
 import { getResourceSummary } from '../../services/resources.service'
+import { listHospitalRequests } from '../../services/emergency.service'
 import {
   CHANGE_TYPE_LABELS,
   type CategorySummary,
@@ -67,6 +68,7 @@ function AvailabilityCard({ summary, icon }: { summary: CategorySummary | undefi
 export default function HospitalDashboardPage() {
   const hospital = useAsyncData(getMyHospital, [])
   const summary = useAsyncData(getResourceSummary, [])
+  const waiting = useAsyncData(() => listHospitalRequests({ status: 'pending_hospital_review' }), [])
 
   if (hospital.loading || summary.loading) return <LoadingBlock label="Loading your hospital…" />
   if (hospital.error || !hospital.data)
@@ -96,6 +98,15 @@ export default function HospitalDashboardPage() {
       />
 
       <HospitalStatusAlert hospital={h} />
+
+      {waiting.data && waiting.data.total > 0 && (
+        <Link
+          to="/hospital/requests"
+          className="block rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-900 hover:bg-red-100"
+        >
+          {waiting.data.total} emergency request{waiting.data.total === 1 ? '' : 's'} waiting for your review
+        </Link>
+      )}
 
       <section aria-label="Overview" className="grid gap-4 sm:grid-cols-3">
         <StatCard label="Departments" value={h.department_count} to="/hospital/departments" icon={<Users className="size-5" aria-hidden="true" />} />

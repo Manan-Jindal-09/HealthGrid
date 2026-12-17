@@ -7,6 +7,7 @@ import { RoleGuard } from './components/auth/RoleGuard'
 import { FullPageLoader } from './components/ui/FullPageLoader'
 import AppLayout from './layouts/AppLayout'
 import HospitalLayout from './layouts/HospitalLayout'
+import PatientLayout from './layouts/PatientLayout'
 import AuthLayout from './layouts/AuthLayout'
 import AccountPage from './pages/account/AccountPage'
 import ForgotPasswordPage from './pages/auth/ForgotPassword'
@@ -18,7 +19,6 @@ import ResetPasswordPage from './pages/auth/ResetPassword'
 import ForbiddenPage from './pages/ForbiddenPage'
 import HomePage from './pages/HomePage'
 import NotFoundPage from './pages/NotFoundPage'
-import PatientPortalPage from './pages/patient/PatientPortalPage'
 import RouteErrorPage from './pages/RouteErrorPage'
 
 /**
@@ -26,7 +26,7 @@ import RouteErrorPage from './pages/RouteErrorPage'
  * mount it in a memory router.
  *
  * Guards (UI only; the backend enforces the same rules on every request):
- *   /patient/*          patient
+ *   /patient/*          patient (Patient Portal, Stage 4)
  *   /hospital/*         hospital_admin (Hospital Portal, Stage 3)
  *   /verification/*     verification_staff (limited review area, Stage 3)
  *   /hospital/verify    old Stage 2 address, redirects to /verification
@@ -57,8 +57,29 @@ export const routes: RouteObject[] = [
             path: 'patient',
             element: <RoleGuard allow={['patient']} />,
             children: [
-              { index: true, element: <Navigate to="dashboard" replace /> },
-              { path: 'dashboard', element: <PatientPortalPage /> },
+              {
+                element: <PatientLayout />,
+                children: [
+                  { index: true, element: <Navigate to="dashboard" replace /> },
+                  { path: 'dashboard', lazy: lazyPage(() => import('./pages/patient/PatientDashboardPage')) },
+                  { path: 'profile', lazy: lazyPage(() => import('./pages/patient/PatientProfilePage')) },
+                  { path: 'hospitals', lazy: lazyPage(() => import('./pages/patient/HospitalDiscoveryPage')) },
+                  {
+                    path: 'hospitals/:hospitalId',
+                    lazy: lazyPage(() => import('./pages/patient/PatientHospitalDetailsPage')),
+                  },
+                  { path: 'map', lazy: lazyPage(() => import('./pages/patient/HospitalMapPage')) },
+                  {
+                    path: 'emergency/new',
+                    lazy: lazyPage(() => import('./pages/patient/EmergencyRequestNewPage')),
+                  },
+                  { path: 'requests', lazy: lazyPage(() => import('./pages/patient/MyRequestsPage')) },
+                  {
+                    path: 'requests/:requestId',
+                    lazy: lazyPage(() => import('./pages/patient/RequestDetailsPage')),
+                  },
+                ],
+              },
             ],
           },
           {
@@ -76,6 +97,11 @@ export const routes: RouteObject[] = [
                   { index: true, element: <Navigate to="dashboard" replace /> },
                   { path: 'dashboard', lazy: lazyPage(() => import('./pages/hospital/HospitalDashboardPage')) },
                   { path: 'profile', lazy: lazyPage(() => import('./pages/hospital/HospitalProfilePage')) },
+                  { path: 'requests', lazy: lazyPage(() => import('./pages/hospital/HospitalRequestsPage')) },
+                  {
+                    path: 'requests/:requestId',
+                    lazy: lazyPage(() => import('./pages/hospital/HospitalRequestDetailsPage')),
+                  },
                   { path: 'departments', lazy: lazyPage(() => import('./pages/hospital/DepartmentsPage')) },
                   { path: 'specialists', lazy: lazyPage(() => import('./pages/hospital/SpecialistsPage')) },
                   { path: 'resources', lazy: lazyPage(() => import('./pages/hospital/ResourcesPage')) },

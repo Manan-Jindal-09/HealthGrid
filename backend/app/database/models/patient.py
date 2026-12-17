@@ -6,7 +6,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from geoalchemy2 import Geography, WKBElement
-from sqlalchemy import Date, Enum, ForeignKey, String
+from sqlalchemy import Date, Enum, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base
@@ -40,7 +40,7 @@ class Patient(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True
     )
-    # All profile details are optional and collected in Stage 4 (patient portal).
+    # All profile details are optional (Stage 4 patient portal).
     date_of_birth: Mapped[date | None] = mapped_column(Date)
     sex: Mapped[PatientSex | None] = mapped_column(
         Enum(PatientSex, name="patient_sex", values_callable=enum_values)
@@ -50,6 +50,14 @@ class Patient(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     emergency_contact_name: Mapped[str | None] = mapped_column(String(120))
     emergency_contact_phone: Mapped[str | None] = mapped_column(String(32))
+    # Stage 4: home address (optional) and medical information the patient chooses to
+    # record (allergies, conditions, medication). Never public; shared with a hospital
+    # only when the patient ticks "share" on an emergency request (as a snapshot).
+    address_line: Mapped[str | None] = mapped_column(String(255))
+    city: Mapped[str | None] = mapped_column(String(100))
+    state: Mapped[str | None] = mapped_column(String(100))
+    postal_code: Mapped[str | None] = mapped_column(String(16))
+    medical_notes: Mapped[str | None] = mapped_column(Text)
     # geography(Point, 4326): longitude/latitude on the WGS84 sphere; distances in metres.
     default_location: Mapped[WKBElement | None] = mapped_column(
         Geography(geometry_type="POINT", srid=4326, spatial_index=True)

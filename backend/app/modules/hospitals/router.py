@@ -12,8 +12,9 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
+from app.core.exceptions import ValidationFailedError
 from app.core.openapi import errors
-from app.core.pagination import Page, Pagination
+from app.core.pagination import Page, PageParams, Pagination
 from app.core.permissions import Permission
 from app.database.connection import DbSession
 from app.database.models import (
@@ -29,8 +30,8 @@ from app.modules.departments import service as departments_service
 from app.modules.departments.schemas import DepartmentPublic
 from app.modules.hospitals import service
 from app.modules.hospitals.schemas import (
+    HospitalDiscoveryItem,
     HospitalPrivate,
-    HospitalPublic,
     HospitalUpdateRequest,
     HospitalVerificationOverview,
     ResubmitRequest,
@@ -106,7 +107,28 @@ def my_verification(user: HospitalManager, db: DbSession) -> HospitalVerificatio
 # ----- Public (approved hospitals only) -----
 
 
-@router.get("", response_model=Page[HospitalPublic], summary="Search approved hospitals")
+Lat = Annotated[
+    float | None,
+    Query(ge=-90, le=90, alias="lat", description="Your latitude (send with lng)."),
+]
+Lng = Annotated[
+    float | None,
+    Query(ge=-180, le=180, alias="lng", description="Your longitude (send with lat)."),
+]
+
+
+def _location(lat: float | None, lng: float | None) -> tuple[float | None, float | None]:
+    if (lat is None) != (lng is None):
+        raise ValidationFailedError("Send lat and lng together.", field="query.lat")
+    return lat, lng
+
+
+@router.get(
+    "",
+    response_model=Page[HospitalDiscoveryItem],
+    summary="Discover approved hospitals",
+    responses=errors(422),
+)
 def list_hospitals(
     db: DbSession,
     pagination: Pagination,
@@ -116,9 +138,28 @@ def list_hospitals(
     hospital_type: HospitalType | None = None,
     ownership_type: OwnershipType | None = None,
     emergency_services: bool | None = None,
-    sort: SortOrder = "name",
-) -> Page[HospitalPublic]:
-    """Public. Pending, under-review, rejected and deactivated hospitals never appear."""
+    department: Annotated[
+        str | None, Query(max_length=100, description="Has an active department named like this")
+    ] = None,
+    specialization: Annotated[
+        str | None, Query(max_length=100, description="Has an active specialist matching this")
+    ] = None,
+    resource_category: Annotated[
+        ResourceCategory | None,
+        Query(description="Currently reports availability in this category"),
+    ] = None,
+    verified_resources: Annotated[
+        bool | None, Query(description="Has at least one staff-verified resource")
+    ] = None,
+    lat: Lat = None,
+    lng: Lng = None,
+    radius_km: Annotated[float | None, Query(gt=0, le=500)] = None,
+    sort: SortOrder | None = None,
+) -> Page[HospitalDiscoveryItem]:
+    """Public. Only approved, active hospitals. With ``lat``/``lng`` each result has
+    ``distance_km`` (straight line, PostGIS geography) and results are nearest first.
+    Your location is used for this query only; it is not stored."""
+    latitude, longitude = _location(lat, lng)
     return service.list_public_hospitals(
         db,
         pagination,
@@ -128,20 +169,58 @@ def list_hospitals(
         hospital_type=hospital_type,
         ownership_type=ownership_type,
         emergency_services=emergency_services,
+        department=department,
+        specialization=specialization,
+        resource_category=resource_category,
+        verified_resources=verified_resources,
+        latitude=latitude,
+        longitude=longitude,
+        radius_km=radius_km,
         sort=sort,
     )
 
 
 @router.get(
-    "/{hospital_id}",
-    response_model=HospitalPublic,
-    summary="Public hospital profile",
-    responses=errors(404),
+    "/nearby",
+    response_model=list[HospitalDiscoveryItem],
+    summary="Nearest approved hospitals",
+    responses=errors(422),
 )
-def get_hospital(hospital_id: uuid.UUID, db: DbSession) -> HospitalPublic:
+def nearby_hospitals(
+    db: DbSession,
+    lat: Annotated[float, Query(ge=-90, le=90)],
+    lng: Annotated[float, Query(ge=-180, le=180)],
+    radius_km: Annotated[float, Query(gt=0, le=500)] = 25,
+    limit: Annotated[int, Query(ge=1, le=50)] = 10,
+    emergency_services: bool | None = None,
+) -> list[HospitalDiscoveryItem]:
+    """Public. Approved hospitals within ``radius_km``, nearest first. This is a plain
+    distance list, not a recommendation (matching arrives in Stage 6)."""
+    page = service.list_public_hospitals(
+        db,
+        PageParams(page=1, page_size=limit),
+        latitude=lat,
+        longitude=lng,
+        radius_km=radius_km,
+        emergency_services=emergency_services,
+        sort="distance",
+    )
+    return page.items
+
+
+@router.get(
+    "/{hospital_id}",
+    response_model=HospitalDiscoveryItem,
+    summary="Public hospital profile",
+    responses=errors(404, 422),
+)
+def get_hospital(
+    hospital_id: uuid.UUID, db: DbSession, lat: Lat = None, lng: Lng = None
+) -> HospitalDiscoveryItem:
     """Public. 404 unless the hospital is approved and active. No registration number,
-    e-mail or reviewer notes."""
-    return HospitalPublic.model_validate(service.get_public_hospital(db, hospital_id))
+    e-mail or reviewer notes. Optional ``lat``/``lng`` add ``distance_km``."""
+    latitude, longitude = _location(lat, lng)
+    return service.get_public_detail(db, hospital_id, latitude=latitude, longitude=longitude)
 
 
 @router.get(

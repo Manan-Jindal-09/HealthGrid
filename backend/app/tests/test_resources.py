@@ -528,9 +528,11 @@ def test_public_resources_hide_internal_fields(
     by_type = {r["resource_type"]: r for r in public}
     icu = by_type["icu_bed"]
     assert (icu["total_quantity"], icu["available_quantity"]) == (20, 2)
+    # Occupied is public since Stage 4; reserved and out-of-service stay internal.
+    assert icu["occupied_quantity"] == 15
     for internal in (
-        "occupied_quantity",
         "reserved_quantity",
+        "out_of_service_quantity",
         "version",
         "verification_feedback",
         "last_updated_by_name",

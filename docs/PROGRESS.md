@@ -4,13 +4,12 @@ _Last updated: 2026-12-17_
 
 ## Current position
 
-- **Completed stages:** Stage 1 ✅ · Stage 2 ✅ · Stage 3 — Hospital Portal ✅
-- **Branches:** `main` (`af0a2ef`, Stage 1) ← `feat/stage-2-auth` (`e37434a`) ←
-  `feat/stage-3-hospitals` (Stage 3 commit). Not merged into `main` yet.
-- **Next stage:** Stage 4 — Patient Portal and Emergency Request Management (the owner sent
-  the Part 4 brief on 2026-12-17; work continues on top of Stage 3)
-- **Next task:** 4.1 — inspect, then design migration `0004` (patient profile fields,
-  `emergency_requests`, `emergency_request_history`)
+- **Completed stages:** Stage 1 ✅ · Stage 2 ✅ · Stage 3 ✅ · Stage 4 — Patient Portal ✅
+- **Branches (stacked, none merged into `main` yet):** `main` (`af0a2ef`) ←
+  `feat/stage-2-auth` (`e37434a`) ← `feat/stage-3-hospitals` (`7716b5c`) ←
+  `feat/stage-4-patient-portal` (Stage 4 commit)
+- **Next stage:** Stage 5 — Real-time Infrastructure (WebSockets, audit logging). Waiting for
+  the owner's go-ahead.
 
 ## STAGE 1 — PROJECT FOUNDATION ✅
 
@@ -125,14 +124,34 @@ are not allowed (see `docs/database_design.md`, users table).
 Not covered in the browser (covered by backend integration and frontend tests instead):
 resource verification request/verify/dispute, rejection and changes-requested flows.
 
-## Pending
+## STAGE 4 — PATIENT PORTAL AND EMERGENCY REQUESTS ✅
 
-### Stage 4 — Patient Portal and Emergency Requests (in progress)
-- [ ] 4.1 Inspect; design migration `0004`
-- [ ] 4.2 Patient profile completion and hospital discovery APIs (distance, nearby, filters)
-- [ ] 4.3 Emergency requests: model, state machine, history, idempotency, hospital review
-- [ ] 4.4 Patient Portal UI (dashboard, profile, discovery, details, map), request form and tracking, hospital incoming requests
-- [ ] 4.5 Tests, browser E2E, docs, commit
+- [✓] 4.1 Inspection: Part 3 verified (251 backend + 100 frontend tests green, committed `7716b5c`); branch `feat/stage-4-patient-portal`
+- [✓] 4.2 Migration `0004` (patient address/medical notes; `emergency_requests`, `emergency_request_history`); up → down → up, `alembic check` clean
+- [✓] 4.3 Patient profile GET/PATCH with completion indicator
+- [✓] 4.4 Discovery: filters (department, specialization, resource category, verified resources), PostGIS distance, radius, `/hospitals/nearby`, per-category summaries
+- [✓] 4.5 Emergency requests: state machine, history, idempotency, rate limit and open-request cap, lazy expiry, consent-based medical snapshot, hospital accept/decline/complete
+- [✓] 4.6 Patient Portal UI: dashboard, profile, discovery, hospital details, map, 7-step request form, my requests, request tracking (polling + refresh), cancellation
+- [✓] 4.7 Hospital Portal: incoming requests list and detail with accept/decline/complete; dashboard banner for waiting requests
+- [✓] 4.8 Tests, browser E2E, docs, commit
+
+### Verified results (2026-12-17)
+
+| Area | Check | Result |
+|---|---|---|
+| Database | `0004` up → down (tables, 3 enums, patient columns removed) → up on the test DB; dev DB upgraded; `alembic check` clean | ✅ |
+| Backend | pytest **321/321** (251 Stage 1–3 + 70 Stage 4); Ruff check + format clean | ✅ |
+| Backend | Idempotency: 4 parallel submissions with one key → one 201, three 200, one request, one history row | ✅ |
+| Backend | Simultaneous patient cancel and hospital decline → one 200, one 409, exactly 3 history rows (stable over 3 runs) | ✅ |
+| Backend | Security: unauthenticated 401; wrong roles 403; another patient's / hospital's request 404; `patient_id`, `status`, `hospital_id` in bodies 422; malformed ids 422; public endpoints contain no patient notes or phone | ✅ |
+| Backend | Distance: matches a haversine reference within 1 %; radius and nearest-first sorting; invalid/partial coordinates 422 | ✅ |
+| Frontend | Vitest **118/118** (100 earlier + 18 Stage 4); oxlint, `tsc -b`, production build clean (main chunk 467 kB, portal pages lazy) | ✅ |
+| E2E (browser) | Synthetic patient registered → dashboard (0 % profile, honest empty states) → discovery with manual location (2.19 km, request sent with coordinates rounded to 3 decimals) → hospital details (stale + hospital-reported labels, no private phone) | ✅ |
+| E2E (browser) | 7-step request to the approved synthetic hospital → "Waiting for hospital review" (not accepted) with 2-entry timeline → hospital admin dashboard banner "1 emergency request waiting" → accept with note → patient sees "Accepted by …", note and 3-entry timeline (staff name hidden) | ✅ |
+| E2E (browser) | Second, unassigned request ("Submitted · no hospital selected") cancelled with a reason; 375 px viewport: no horizontal overflow on the form and discovery pages | ✅ |
+| E2E (browser) | Map page renders the hospital marker; OpenStreetMap tiles were blocked in this browser pane by `ERR_CERT_AUTHORITY_INVALID` (local network/certificate setup, not app code) | ⚠️ environment |
+
+## Pending
 
 ### Later stages
 - [ ] Stage 5 — Real-time Infrastructure
@@ -143,7 +162,9 @@ resource verification request/verify/dispute, rejection and changes-requested fl
 ### Open items needing the owner
 - [ ] Create an empty GitHub repository and connect it (`git remote add origin …`, push `main` and `feat/stage-2-auth`).
 - [ ] After the first push, confirm the GitHub Actions CI run passes (written in Stage 1, not yet run on GitHub).
-- [ ] Merge `feat/stage-2-auth` and `feat/stage-3-hospitals` into `main` when satisfied.
+- [ ] Merge `feat/stage-2-auth`, `feat/stage-3-hospitals` and `feat/stage-4-patient-portal` into `main` when satisfied.
+- [ ] Optional: the Stage 4 browser test added a synthetic patient (`meena.patient.e2e4@healthgrid.example`) with two requests (one accepted, one cancelled).
+- [ ] Check whether OpenStreetMap tiles load in your normal browser (they were blocked by a certificate error in the in-app browser).
 - [ ] Optional: the Stage 3 browser test left a synthetic approved hospital ("Riverside Care
   Hospital (synthetic E2E)") with admin `ritu.admin.e2e3@` and staff `nora.staff.e2e3@healthgrid.example`
   in the development database. Their throwaway passwords are not recorded in the repository.
@@ -175,6 +196,9 @@ resource verification request/verify/dispute, rejection and changes-requested fl
 | B-16 | 3.8 | Main JS chunk passed Vite's 500 kB warning | Portal and verification pages are lazy routes with a loading fallback | Fixed |
 | B-17 | 3.9 | `generate_schema.py` (offline `--sql`) crashed on the migration's orphan pre-check query | Pre-check skipped in offline mode only | Fixed |
 | B-18 | 3.9 | "1 specialists" in list footers | Singular label for a count of 1 | Fixed |
+| B-19 | 4.5 | Test expected cancel vs accept to conflict, but accept-then-cancel is a legal sequence | Race test uses cancel vs decline (mutually exclusive) | Fixed |
+| B-20 | 4.6 | Lazy routes on a cold Vitest cache took longer than the 5 s async waits under 12 parallel workers | `maxWorkers: 4`, 15 s async waits; suite stable | Fixed |
+| B-21 | 4.8 | Found in the browser: "Next" and "Submit request" were the same reused button in the same place, so a double click on the Contact step could submit without reading the review | Separate button nodes plus an 800 ms guard after the review step appears; regression test | Fixed + tested |
 
 ## Architectural decisions
 
@@ -194,6 +218,10 @@ machine with row locks · generated `available_quantity` + CHECKs · row lock + 
 resource writes · freshness separate from verification (which covers capacity) · fixed
 resource catalogue with status-tracked facilities · append-only audit tables (DB trigger) ·
 other hospitals' ids answer 404 · lazy-loaded portal pages (AD-26 … AD-36).
+Stage 4: emergency request state machine with row locks and history · idempotency key ·
+lazy expiry · consent-based medical snapshot · unassigned requests invisible to hospitals ·
+discovery via the existing hospitals API with PostGIS distance · location asked only on
+user action, rounded, kept in memory · polling until WebSockets (AD-37 … AD-44).
 
 ## Important configuration
 
@@ -221,6 +249,8 @@ Authentication settings (`.env`, defaults in `app/core/config.py`):
 | `RATE_LIMIT_ENABLED` | `true` | Must stay on in staging/production |
 | `RESOURCE_FRESH_MAX_MINUTES` | 30 | Freshness: "fresh" up to this age |
 | `RESOURCE_AGING_MAX_MINUTES` | 120 | "aging" up to this age, then "stale"; must be larger than the fresh threshold |
+| `EMERGENCY_REQUEST_EXPIRY_MINUTES` | 60 | Unanswered / unassigned requests expire after this |
+| `EMERGENCY_MAX_ACTIVE_REQUESTS` | 3 | Open requests per patient |
 
 ## Commands
 

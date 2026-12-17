@@ -56,6 +56,9 @@ Interactive docs (generated from code) when the backend is running:
 | 409 | `registration_number_taken` / `resource_version_conflict` / `invalid_status_transition` / `hospital_under_review` / `identity_fields_locked` / `department_name_taken` / `department_has_active_specialists` / `resource_already_exists` / `resource_inactive` / `hospital_not_approved` | Stage 3 state and duplicate rules |
 | 403 | `hospital_rejected` / `hospital_inactive` | The hospital can no longer change data |
 | 400 | `invalid_department` | Specialist department missing, inactive or of another hospital |
+| 400 | `hospital_not_available` | Emergency request for a hospital that is not approved/active |
+| 404 | `emergency_request_not_found` | Not your request (or not sent to your hospital) |
+| 409 | `too_many_active_requests` / `emergency_request_expired` | Request limits and expiry |
 | 400 | `invalid_invitation` / `invalid_reset_token` / `invalid_current_password` | One-time token unusable, or wrong current password |
 
 ## Implemented endpoints
@@ -292,13 +295,63 @@ Transitions: `pending → under_review` (start_review); `under_review → approv
 reported); thresholds from `RESOURCE_FRESH_MAX_MINUTES` / `RESOURCE_AGING_MAX_MINUTES`.
 Freshness never implies verification.
 
+### Stage 4: patient portal and emergency requests
+
+#### Patient profile
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/api/patients/me` | patient | Own profile incl. name/phone (from the account), address, emergency contact, voluntary medical notes, default location and `completion` (percent + missing recommended fields) |
+| PATCH | `/api/patients/me` | patient | Partial update; `null` clears optional fields; `default_location: {latitude, longitude}` or `null`. No id in the URL, so no other patient can be addressed. |
+
+#### Discovery (public, approved hospitals only)
+
+`GET /api/hospitals` now returns `HospitalDiscoveryItem`: the public profile plus
+`distance_km`, `departments`, `specialist_count`, `on_duty_specialist_count`,
+`resource_summary` (per category: totals, available, operational, verified count, oldest
+update and its freshness) and `last_resource_update_at`. New query parameters:
+`department`, `specialization`, `resource_category` (has availability now),
+`verified_resources`, `lat` + `lng` (together; sorts nearest first), `radius_km`,
+`sort=distance`. `GET /api/hospitals/{id}` accepts optional `lat`/`lng` and returns the same
+shape. `GET /api/hospitals/nearby?lat&lng&radius_km=25&limit=10` lists the nearest approved
+hospitals (a distance list, not a recommendation). Public resources now include
+`occupied_quantity`; reserved and out-of-service stay internal. The frontend rounds the
+patient's coordinates to 3 decimals (~100 m) before searching; nothing is stored.
+
+#### Emergency requests (patient: own requests only)
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/emergency-requests` | Create (201). Header `Idempotency-Key` (8–64 chars): the same key returns the original request (200). 10/h per patient, max 3 open requests (409 `too_many_active_requests`). |
+| GET | `/api/emergency-requests/me?group=active\|closed\|all&status=` | Paginated list |
+| GET | `/api/emergency-requests/{id}` | Details + timeline + `allowed_actions` |
+| GET | `/api/emergency-requests/{id}/history` | Timeline only |
+| POST | `/api/emergency-requests/{id}/cancel` | `{reason?}`; from submitted, pending review or accepted |
+| POST | `/api/emergency-requests/{id}/select-hospital` | `{hospital_id}`; sends an unassigned request |
+
+Create body: `{request_type, priority, description?, symptoms_summary?, additional_info?,
+required_resources[], location: {latitude, longitude}, location_address?, contact_phone,
+hospital_id?, share_medical_info}`. `patient_id`, `status` or any unknown field → 422. An
+unapproved or unknown hospital → 400 `hospital_not_available`. Another patient's request
+id → 404 `emergency_request_not_found`.
+
+#### Hospital side (own hospital only; unassigned requests are never visible)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/hospitals/me/requests?status=` | Waiting first, then patient-reported urgency |
+| GET | `/api/hospitals/me/requests/{id}` | Patient name + contact phone, location and distance, shared medical snapshot (only with consent), timeline |
+| POST | `/api/hospitals/me/requests/{id}/accept` | `{note?}` pending → accepted |
+| POST | `/api/hospitals/me/requests/{id}/decline` | `{reason}` (≥ 5 chars) pending → declined |
+| POST | `/api/hospitals/me/requests/{id}/complete` | `{note?}` accepted → completed |
+
+Invalid transitions → 409 `invalid_status_transition`; an overdue request answers 409
+`emergency_request_expired` (and is moved to `expired`). Another hospital's request → 404.
+
 ## Planned endpoints
 
 | Module (stage) | Endpoints | Roles |
 |---|---|---|
-| Patients (4) | `PATCH /api/patients/me` (profile fields, default location) | patient |
-| Emergencies (4) | `GET /api/emergencies/categories` · `POST /api/emergencies` · `GET /api/emergencies/mine` · `GET /api/emergencies/{id}` · `POST /api/emergencies/{id}/select-hospital` · `POST /api/emergencies/{id}/cancel` | patient (own) |
-| Hospital responses (4/5) | `GET /api/hospitals/{id}/emergency-requests?status=pending` · `POST /api/hospital-responses/{id}/accept` · `POST /api/hospital-responses/{id}/reject` · `POST /api/emergencies/{id}/arrival-confirm` | owner admin |
 | Matching (6) | `POST /api/matching/emergencies/{id}/run` · `GET /api/matching/emergencies/{id}/recommendations` | patient (own) / target hospital |
 | Ambulances (7) | `POST /api/ambulances` · `GET /api/ambulances/me` · `PATCH /api/ambulances/me/status` · `POST /api/ambulances/me/location` | operator (own) |
 | Assignments (7) | `POST /api/emergencies/{id}/ambulance-request` · `GET /api/assignments/{id}` · `POST /api/assignments/{id}/accept` · `POST /api/assignments/{id}/decline` · `PATCH /api/assignments/{id}/status` · `POST /api/assignments/{id}/destination-change/propose` · `POST /api/assignments/{id}/destination-change/confirm` | per action |

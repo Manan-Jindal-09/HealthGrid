@@ -92,6 +92,19 @@ Read these before any change:
 - Audit tables (`*_history`, `*_reviews`) are append-only (DB trigger); add rows, never edit.
 - New resource types go into the PostgreSQL enum (migration) and `resources/catalogue.py`.
 
+## Patient and emergency request rules (Stage 4)
+
+- Emergency request status changes only through `modules/emergencies/service.py`
+  (`TRANSITIONS`, row lock, history row). Never set `status` elsewhere; never show
+  "submitted"/"pending review" as accepted; label priority as patient-reported.
+- Patients reach only `patient_id` = own profile; hospitals only `hospital_id` = own and
+  never unassigned (`submitted`) requests; everything else is 404.
+- Never log request descriptions, symptoms or medical notes (ids only). Medical details go
+  to a hospital only through the consent snapshot.
+- Patient location: request browser location only from a user action, round to 3 decimals
+  for searches (`approximate()`), never persist unless the patient saves it.
+- No automatic matching, ranking or triage here (Stage 6 owns matching).
+
 ## Frontend conventions (`frontend/`)
 
 - React 19 + TypeScript (strict) + Vite + Tailwind v4 + React Router + Axios.

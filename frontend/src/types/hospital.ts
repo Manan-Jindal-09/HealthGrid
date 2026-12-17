@@ -3,6 +3,7 @@
  * (backend/app/modules/{hospitals,departments,specialists,verification}/schemas.py).
  */
 import type { AuthUser, UserRole } from './auth'
+import type { FreshnessStatus, ResourceCategory, TrackingMode } from './resource'
 
 /** Every paginated list endpoint returns this envelope. */
 export interface Page<T> {
@@ -277,4 +278,64 @@ export interface HospitalReviewPayload {
   action: HospitalReviewDecision
   notes?: string
   rejection_reason?: string
+}
+
+// ----- Patient discovery (Stage 4) -----
+
+export interface CategoryAvailability {
+  category: ResourceCategory
+  label: string
+  tracking_mode: TrackingMode
+  resource_count: number
+  total_quantity: number
+  available_quantity: number
+  operational_count: number
+  verified_count: number
+  oldest_update_at: string | null
+  freshness_status: FreshnessStatus
+}
+
+export interface HospitalDiscoveryItem extends HospitalPublic {
+  distance_km: number | null
+  departments: string[]
+  specialist_count: number
+  on_duty_specialist_count: number
+  resource_summary: CategoryAvailability[]
+  last_resource_update_at: string | null
+}
+
+export interface DiscoveryFilters {
+  q?: string
+  hospital_type?: HospitalType
+  ownership_type?: OwnershipType
+  emergency_services?: boolean
+  department?: string
+  specialization?: string
+  resource_category?: ResourceCategory
+  verified_resources?: boolean
+  lat?: number
+  lng?: number
+  radius_km?: number
+  page?: number
+  page_size?: number
+}
+
+export interface PublicDepartment {
+  id: string
+  name: string
+  description: string | null
+  floor_or_location: string | null
+  specialist_count: number
+}
+
+export interface PublicSpecialist {
+  id: string
+  department_id: string
+  department_name: string
+  full_name: string
+  specialization: string
+  qualification: string
+  experience_years: number
+  consultation_fee: string | null
+  availability_status: SpecialistAvailability
 }

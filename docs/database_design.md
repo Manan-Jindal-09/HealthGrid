@@ -1,7 +1,7 @@
 # HealthGrid Database Design
 
-> **Status:** implemented: `users`, `patients` (Stage 2, migration `0002`) and the Stage 3
-> hospital and resource tables (migration `0003`). Tables marked with a later stage are
+> **Status:** implemented: `users`, `patients` (Stage 2, `0002`), the Stage 3 hospital and
+> resource tables (`0003`) and the Stage 4 emergency request tables (`0004`). Tables marked with a later stage are
 > still a plan and are created by the stage that needs it, through Alembic. Alembic (`backend/alembic/versions/`) is the single source of truth;
 > `database/schema.sql` is generated from it (`database/generate_schema.py`).
 
@@ -38,6 +38,8 @@ erDiagram
   healthcare_resources ||--o{ healthcare_resource_history : "every change"
   healthcare_resources ||--o{ resource_verification_reviews : "verification audit"
   patients ||--o{ emergency_requests : "submits (Stage 4)"
+  hospitals |o--o{ emergency_requests : "receives (Stage 4)"
+  emergency_requests ||--o{ emergency_request_history : "status timeline"
   emergency_requests ||--o{ hospital_recommendations : "produces (Stage 6)"
   hospitals ||--o{ hospital_recommendations : ranked_in
   users |o--o| ambulances : "operates (Stage 7)"
@@ -66,8 +68,9 @@ erDiagram
 | `resource_data_source` | hospital_admin, verification_staff, external_integration (implemented) |
 | `resource_change_type` | created, availability_updated, details_updated, deactivated, reactivated (implemented) |
 | `resource_verification_action` | requested, verified, disputed, reset (implemented) |
-| `emergency_status` | submitted, matched, hospital_requested, accepted, ambulance_assigned, in_transit, arrived, completed, cancelled |
-| `response_status` | pending, accepted, rejected, expired, withdrawn |
+| `emergency_request_type` | general_emergency, icu_requirement, hospital_admission, oxygen_support, ventilator_support, diagnostic_assistance, other (implemented) |
+| `emergency_priority` | critical, high, medium, low (patient-reported; implemented) |
+| `emergency_request_status` | submitted, pending_hospital_review, accepted, declined, cancelled, completed, expired (implemented) |
 | `ambulance_status` | available, assigned, en_route_to_patient, patient_picked_up, en_route_to_hospital, arrived, out_of_service |
 | `assignment_status` | proposed, accepted, declined, en_route_to_patient, patient_picked_up, en_route_to_hospital, arrived, completed, cancelled |
 
@@ -204,13 +207,40 @@ the same transaction as the change.
 `reason` (required for disputes) · snapshot: `resource_version`, `total_quantity`,
 `available_quantity`, `operational_status` · `created_at`.
 
-### emergency_requests (Stage 4)
-`id uuid PK` · `patient_id FK` · `location geography(Point) [GIST]` · `location_source (gps/manual)` ·
-`address_text` · `category` · `required_department_code` · `required_specialization` ·
-`needs_icu` · `needs_ventilator` · `needs_oxygen` · `other_requirements jsonb` ·
-`requirement_source (category_mapping/patient_reported/clinician)` · `status` ·
-`selected_hospital_id FK NULL` · `is_simulated` · timestamps · `completed_at` · `cancelled_at` ·
-`INDEX (status)`.
+### patients: Stage 4 additions (migration 0004)
+
+`address_line`, `city`, `state`, `postal_code` and `medical_notes` (voluntary: allergies,
+conditions, medication). All nullable; nothing is required to use the platform. Medical
+notes are private and reach a hospital only as a per-request snapshot with consent.
+
+### emergency_requests (implemented, Stage 4)
+
+| Column | Notes |
+|---|---|
+| `id uuid` PK, `request_number varchar(20)` UNIQUE | e.g. `ER-261217-7F3K2Q` (random, unambiguous alphabet) |
+| `patient_id → patients` (indexed), `hospital_id → hospitals` NULL | NULL until the patient chooses a hospital |
+| `request_type`, `priority`, `status` | enums; `priority` is patient-reported, never triage |
+| `description`, `symptoms_summary`, `additional_info` | optional text (≤ 1000 chars, never logged) |
+| `required_resources jsonb` | list of `resource_category` values, `CHECK jsonb_typeof = 'array'` |
+| `patient_location geography(Point, 4326)` NOT NULL | GIST `idx_emergency_requests_patient_location` |
+| `location_address`, `contact_phone` | |
+| `shares_medical_info` + `shared_age_years`, `shared_sex`, `shared_blood_group`, `shared_medical_notes` | snapshot copied from the profile only with consent |
+| `idempotency_key` | `UNIQUE (patient_id, idempotency_key)`: a retried submission returns the original |
+| `hospital_note`, `decline_reason`, `cancellation_reason` | |
+| `responded_at`, `responded_by → users`, `expires_at`, `closed_at`, `cancelled_at`, timestamps | |
+
+CHECKs: reviewed statuses require a hospital (`reviewed_requests_have_hospital`), declined
+requires a reason, cancelled requires `cancelled_at`, age 0–130. Indexes
+`(patient_id, created_at)`, `(hospital_id, status)`, `(status, expires_at)`.
+
+### emergency_request_history (implemented, append-only)
+
+`id bigint identity` · `emergency_request_id` · `previous_status` · `new_status` ·
+`changed_by → users` (NULL = system, e.g. expiry) · `actor_role` · `change_reason` ·
+`created_at`; index `(emergency_request_id, created_at)`. Protected by the
+`reject_audit_modification()` trigger. (The planned separate
+`hospital_emergency_responses` table was not needed: a request goes to one hospital at a
+time and its decision is part of the status history.)
 
 ### hospital_recommendations (Stage 6)
 `id uuid PK` · `emergency_request_id FK` · `hospital_id FK` · `run_id uuid` · `rank` ·
@@ -218,11 +248,6 @@ the same transaction as the change.
 `reliability_score` · `distance_m` · `eta_seconds` · `eta_source (osrm/estimated)` ·
 `is_eligible` · `rejection_reasons jsonb` · `explanation jsonb` · `weights_used jsonb` ·
 `created_at` · `UNIQUE (emergency_request_id, run_id, hospital_id)`.
-
-### hospital_emergency_responses (Stage 4/5)
-`id uuid PK` · `emergency_request_id FK` · `hospital_id FK` · `status` · `responded_by FK→users` ·
-`reason` · `reserved_resource_id FK→resources NULL` · `requested_at` · `responded_at` · `expires_at` ·
-partial `UNIQUE (emergency_request_id, hospital_id) WHERE status IN ('pending','accepted')`.
 
 ### ambulances (Stage 7)
 `id uuid PK` · `registration_number UNIQUE` · `vehicle_type (BLS/ALS)` · `owner_hospital_id FK NULL` ·
@@ -264,6 +289,7 @@ COMMIT;
 | `0002` | `20261217_0002_users_and_patients.py` | `citext` extension; enums `user_role`, `patient_sex`, `blood_group`; tables `users`, `patients`; GIST index on `patients.default_location`. Downgrade drops them again (tested up → down → up). |
 
 | `0003` | `20261217_0003_hospitals_and_resources.py` | 13 enum types; `hospitals` (GIST), FK `users.hospital_id → hospitals`, `hospital_verification_reviews`, `departments`, `specialists`, `healthcare_resources` (generated column + CHECKs), `healthcare_resource_history`, `resource_verification_reviews`; append-only trigger. Refuses to run if a user references a missing hospital (no data deleted). Tested up → down → up; `alembic check` clean. |
+| `0004` | `20261217_0004_patient_portal_and_emergency_requests.py` | Patient address/medical-notes columns; enums `emergency_request_type`, `emergency_priority`, `emergency_request_status`; `emergency_requests` (GIST, idempotency unique key, CHECKs) and append-only `emergency_request_history`. Tested up → down → up; `alembic check` clean. |
 
 Session state (refresh-token families, one-time tokens, rate-limit counters) lives in
 Redis, not PostgreSQL. See `docs/architecture.md` §8.4.

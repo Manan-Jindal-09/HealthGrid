@@ -168,6 +168,11 @@ def create_hospital(
     registration_number: str | None = None,
     status: HospitalVerificationStatus = HospitalVerificationStatus.APPROVED,
     city: str = "Pune",
+    latitude: float = 18.52,
+    longitude: float = 73.85,
+    emergency_services: bool = False,
+    hospital_type: HospitalType = HospitalType.GENERAL,
+    ownership_type: OwnershipType = OwnershipType.GOVERNMENT,
 ) -> Hospital:
     """Insert a hospital directly (approved by default), for tests that need one."""
     hospital_id = hospital_id or uuid.uuid4()
@@ -176,15 +181,16 @@ def create_hospital(
         id=hospital_id,
         name=name,
         registration_number=registration_number or f"TEST-{hospital_id.hex[:12].upper()}",
-        hospital_type=HospitalType.GENERAL,
-        ownership_type=OwnershipType.GOVERNMENT,
+        hospital_type=hospital_type,
+        ownership_type=ownership_type,
+        emergency_services_available=emergency_services,
         email=f"contact-{hospital_id.hex[:8]}@hospital.example",
         phone="+91 20 1234 5678",
         address_line="1 Test Street",
         city=city,
         state="Maharashtra",
         postal_code="411001",
-        location=WKTElement("POINT(73.85 18.52)", srid=4326),
+        location=WKTElement(f"POINT({longitude} {latitude})", srid=4326),
         verification_status=status,
         verified_at=datetime.now(UTC) if approved else None,
         rejection_reason="Test rejection reason"
@@ -252,5 +258,41 @@ def create_resource(api: TestClient, who: LoggedIn, **overrides: object) -> dict
     response = api.post(
         "/api/hospitals/me/resources", json=icu_payload(**overrides), headers=who.headers
     )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+# ---------------------------------------------------------------------------
+# Stage 4: patients and emergency requests
+# ---------------------------------------------------------------------------
+
+
+def patient_session(api: TestClient, email: str = "patient@example.com") -> LoggedIn:
+    register_patient(api, email=email)
+    return login(api, email)
+
+
+def emergency_payload(**overrides: object) -> dict:
+    """A valid POST /api/emergency-requests body (synthetic data)."""
+    return {
+        "request_type": "icu_requirement",
+        "priority": "high",
+        "description": "Synthetic test: breathing difficulty.",
+        "symptoms_summary": "Shortness of breath",
+        "required_resources": ["icu_beds", "oxygen_support"],
+        "location": {"latitude": 18.5204, "longitude": 73.8567},
+        "location_address": "Near Shaniwar Wada, Pune",
+        "contact_phone": "+91 98765 43210",
+        "hospital_id": None,
+        "share_medical_info": False,
+        **overrides,
+    }
+
+
+def create_emergency(api: TestClient, who: LoggedIn, **overrides: object) -> dict:
+    payload = emergency_payload(**overrides)
+    if payload.get("hospital_id") is not None:
+        payload["hospital_id"] = str(payload["hospital_id"])
+    response = api.post("/api/emergency-requests", json=payload, headers=who.headers)
     assert response.status_code == 201, response.text
     return response.json()

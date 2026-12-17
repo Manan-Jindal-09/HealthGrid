@@ -111,6 +111,13 @@ class Settings(BaseSettings):
     resource_fresh_max_minutes: int = Field(default=30, ge=1, le=1440)
     resource_aging_max_minutes: int = Field(default=120, ge=2, le=10080)
 
+    # ---------- Emergency requests ----------
+    # A request that no hospital has answered (or that was never sent to one) expires
+    # after this time, so it never looks "still waiting" forever.
+    emergency_request_expiry_minutes: int = Field(default=60, ge=5, le=1440)
+    # Abuse protection: maximum open (submitted/pending/accepted) requests per patient.
+    emergency_max_active_requests: int = Field(default=3, ge=1, le=10)
+
     @model_validator(mode="after")
     def _forbid_placeholder_secrets_outside_dev(self) -> "Settings":
         if self.environment in ("staging", "production"):

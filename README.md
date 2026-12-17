@@ -7,9 +7,10 @@ Hospitals publish live healthcare resource availability (beds, ICU, ventilators,
 specialists). Patients discover suitable nearby hospitals during emergencies. Ambulance
 crews coordinate pickups and hospital arrivals with live GPS tracking.
 
-> **Status:** Stage 3 (Hospital Portal) complete: hospital onboarding, verification by
-> staff, departments, specialists and healthcare resources with history, freshness and
-> verification labels. Patient, operator and real-time features arrive in later stages. All hospital, patient and
+> **Status:** Stage 4 (Patient Portal) complete: hospital discovery with distance and map,
+> emergency requests with a tracked status timeline, and hospital-side review. Hospital
+> Portal (Stage 3) and authentication (Stage 2) are complete. Real-time updates, matching and
+> ambulances arrive in later stages. All hospital, patient and
 > ambulance data will be **synthetic** and clearly labelled. HealthGrid has no real hospital
 > integrations and is not a medical device or a diagnostic system.
 
@@ -27,7 +28,7 @@ crews coordinate pickups and hospital arrivals with live GPS tracking.
 | ✅ JWT access tokens, rotating HttpOnly refresh cookies with reuse detection, role-based access (patient, hospital admin, ambulance operator, verification staff), profile and password management, password-reset workflow | 2 |
 | ✅ Hospital registration, verification workflow, departments, specialists | 3 |
 | ✅ Resource management (beds, ICU, ventilators, oxygen, diagnostics, facilities) with history, freshness and verification, concurrency-safe updates | 3 |
-| Patient profile, location, emergency requests, hospital discovery map, comparison | 4 |
+| ✅ Patient profile, location, emergency requests and tracking, hospital discovery with filters, distance and map, hospital request review | 4 |
 | WebSocket real-time sync, audit logging | 5 |
 | Intelligent hospital matching: hard filters, scoring, ranking, explanations, re-evaluation | 6 |
 | Ambulance assignment, GPS tracking, OSRM routing, ETA, alternative destination workflow | 7 |
@@ -211,6 +212,19 @@ Use synthetic data only, for example `@example.com` addresses.
    (`GET /api/hospitals/{id}`); **Request verification** on a resource; staff verify or
    dispute it under the **Resources** tab.
 
+### Patient Portal and emergency requests (Stage 4)
+
+1. Register a patient at http://localhost:5173/register → `/patient/dashboard`.
+2. **Find hospitals**: set a location (button or manual coordinates), filter, open a hospital.
+3. **Request help from this hospital** → the 7-step form → **Submit request**. The request
+   shows "Waiting for hospital review" (it is not accepted yet).
+4. Sign in as that hospital's administrator → **Emergency requests** → open → **Accept**
+   (or **Decline** with a reason).
+5. Back as the patient: the request shows "Accepted by hospital" and the full timeline.
+   Requests can be cancelled while submitted, waiting or accepted.
+
+Unanswered requests expire after `EMERGENCY_REQUEST_EXPIRY_MINUTES` (default 60).
+
 ### Tests and checks
 
 Backend tests never touch development data: they use the database `healthgrid_test_db`
@@ -286,7 +300,7 @@ first, or set `BACKEND_PORT=8001`.
 1. ✅ Project foundation
 2. ✅ Authentication and user management
 3. ✅ Hospital portal (profile, departments, specialists, resources, verification)
-4. Patient portal (profile, location, emergency requests, discovery)
+4. ✅ Patient portal (profile, location, emergency requests, discovery)
 5. Real-time infrastructure (WebSockets, freshness, audit logging)
 6. Intelligent hospital matching
 7. Ambulance coordination and routing (OSRM)

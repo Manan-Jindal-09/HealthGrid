@@ -34,8 +34,11 @@ from app.database.models import (
     HospitalType,
     HospitalVerificationStatus,
     OwnershipType,
+    ResourceCategory,
+    TrackingMode,
 )
 from app.modules.auth.schemas import StrongPassword, UserPublic
+from app.modules.resources.freshness import FreshnessStatus
 
 _REGISTRATION_NUMBER = re.compile(r"[A-Z0-9][A-Z0-9/.\- ]{2,63}")
 
@@ -283,6 +286,36 @@ class HospitalPublic(BaseModel):
     is_simulated: bool = Field(description="True for synthetic demo data.")
 
 
+class CategoryAvailability(BaseModel):
+    """Availability of one resource category at a hospital (active resources only)."""
+
+    category: ResourceCategory
+    label: str
+    tracking_mode: TrackingMode
+    resource_count: int
+    total_quantity: int
+    available_quantity: int
+    operational_count: int = Field(description="Facilities currently operational.")
+    verified_count: int
+    oldest_update_at: datetime | None
+    freshness_status: FreshnessStatus = Field(
+        description="Freshness of the least recently updated resource in this category."
+    )
+
+
+class HospitalDiscoveryItem(HospitalPublic):
+    """Public hospital plus what a patient needs to compare hospitals."""
+
+    distance_km: float | None = Field(
+        description="Straight-line distance from the location you sent (not travel time)."
+    )
+    departments: list[str]
+    specialist_count: int
+    on_duty_specialist_count: int
+    resource_summary: list[CategoryAvailability]
+    last_resource_update_at: datetime | None
+
+
 class HospitalPrivate(HospitalPublic):
     """The hospital's own administrators and verification staff only."""
 
@@ -329,4 +362,4 @@ class HospitalVerificationOverview(BaseModel):
     next_step: str
 
 
-SortOrder = Literal["name", "city", "recent"]
+SortOrder = Literal["name", "city", "recent", "distance"]

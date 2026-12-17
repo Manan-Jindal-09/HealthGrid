@@ -6,6 +6,14 @@ new tables. Each stage adds its models here.
 """
 
 from app.database.base import Base
+from app.database.models.emergency import (
+    ACTIVE_STATUSES,
+    EmergencyPriority,
+    EmergencyRequest,
+    EmergencyRequestHistory,
+    EmergencyRequestStatus,
+    EmergencyRequestType,
+)
 from app.database.models.hospital import (
     Department,
     Hospital,
@@ -34,7 +42,13 @@ from app.database.models.resource import (
 from app.database.models.user import User
 
 __all__ = [
+    "ACTIVE_STATUSES",
     "Base",
+    "EmergencyPriority",
+    "EmergencyRequest",
+    "EmergencyRequestHistory",
+    "EmergencyRequestStatus",
+    "EmergencyRequestType",
     "BloodGroup",
     "Department",
     "HealthcareResource",

@@ -23,7 +23,9 @@ export default defineConfig(({ mode }) => {
       environment: 'jsdom',
       setupFiles: ['./src/test/setup.ts'],
       // Lazy-loaded routes are compiled on first use, which can take a few seconds.
-      testTimeout: 20000,
+      testTimeout: 30000,
+      // Parallel jsdom workers compete for CPU on a cold transform cache.
+      maxWorkers: 4,
       css: false,
     },
   }
