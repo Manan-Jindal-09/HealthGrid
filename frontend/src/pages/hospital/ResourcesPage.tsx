@@ -12,6 +12,9 @@ import { Button } from '../../components/ui/Button'
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '../../components/ui/DataStates'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { useAsyncData } from '../../hooks/useAsyncData'
+import { useLiveReload, useRealtimeEvents } from '../../hooks/useRealtime'
+import { applyResourceEvent } from '../../services/realtime/realtime.events'
+import { RESOURCE_EVENTS } from '../../services/realtime/realtime.types'
 import { toApiError } from '../../services/api'
 import { getMyHospital } from '../../services/hospitals.service'
 import {
@@ -39,6 +42,16 @@ export default function ResourcesPage() {
   const [showInactive, setShowInactive] = useState(false)
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+
+  // Live: patch the changed row at once (server-calculated values, newer versions
+  // only), then re-read the list shortly after for fields events do not carry.
+  const { data: rows, setData: setRows, reload: reloadRows } = resources
+  useRealtimeEvents(RESOURCE_EVENTS, (event) => {
+    if (!rows) return
+    const result = applyResourceEvent(rows, event)
+    if (result.outcome === 'patched') setRows(result.rows)
+  })
+  useLiveReload(reloadRows, { types: RESOURCE_EVENTS, debounceMs: 1500 })
 
   const labels = new Map((catalogue.data ?? []).map((entry) => [entry.resource_type, entry.label]))
   const approved = hospital.data?.verification_status === 'approved'

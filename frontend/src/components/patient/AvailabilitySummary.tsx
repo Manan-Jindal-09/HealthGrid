@@ -17,7 +17,7 @@ export function AvailabilitySummary({ summary, all = false }: { summary: Categor
               ? `${item.operational_count} of ${item.resource_count} operational`
               : `${item.available_quantity} of ${item.total_quantity} available`}
           </span>
-          <FreshnessBadge status={item.freshness_status} />
+          <FreshnessBadge status={item.freshness_status} updatedAt={item.oldest_update_at} />
         </li>
       ))}
     </ul>

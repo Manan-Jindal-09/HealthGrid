@@ -2,6 +2,7 @@ import { LogOut, Menu, UserRoundCog, X } from 'lucide-react'
 import { useState } from 'react'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router'
 import { Logo } from '../components/Logo'
+import { RealtimeStatus } from '../components/RealtimeStatus'
 import { useAuth } from '../hooks/useAuth'
 import { ROLE_HOME, ROLE_LABELS, ROLE_PORTAL_NAME } from '../types/auth'
 
@@ -100,9 +101,11 @@ export default function AppLayout() {
             </nav>
           </div>
 
-          <div className="hidden items-center gap-2 md:flex">{accountActions}</div>
+          <div className="flex items-center gap-2">
+            {user && <RealtimeStatus />}
+            <div className="hidden items-center gap-2 md:flex">{accountActions}</div>
 
-          <button
+            <button
             type="button"
             className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 md:hidden"
             aria-expanded={menuOpen}
@@ -112,6 +115,7 @@ export default function AppLayout() {
           >
             {menuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
           </button>
+          </div>
         </div>
 
         {menuOpen && (

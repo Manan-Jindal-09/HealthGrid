@@ -9,6 +9,9 @@ import { PageHeader } from '../../components/ui/PageHeader'
 import { Pagination } from '../../components/ui/Pagination'
 import { approximate, usePatientLocation } from '../../context/patient-location'
 import { useAsyncData } from '../../hooks/useAsyncData'
+import { useLiveReload, useRealtimeChannels } from '../../hooks/useRealtime'
+import { eventHospitalId } from '../../services/realtime/realtime.events'
+import { RESOURCE_EVENTS, channels } from '../../services/realtime/realtime.types'
 import { searchHospitals } from '../../services/discovery.service'
 import { HOSPITAL_TYPE_LABELS, OWNERSHIP_LABELS, type HospitalType, type OwnershipType } from '../../types/hospital'
 import { CATEGORY_LABELS, type ResourceCategory } from '../../types/resource'
@@ -45,6 +48,15 @@ export default function HospitalDiscoveryPage() {
       }),
     [q, hospitalType, ownership, department, specialization, category, emergency, verified, point?.lat, point?.lng, page],
   )
+
+  // Live availability for the hospitals on this page only (one channel each).
+  const visibleIds = (results.data?.items ?? []).map((hospital) => hospital.id)
+  useRealtimeChannels(visibleIds.map(channels.publicHospital))
+  useLiveReload(results.reload, {
+    types: RESOURCE_EVENTS,
+    match: (event) => visibleIds.includes(eventHospitalId(event) ?? ''),
+    debounceMs: 1000,
+  })
 
   function filter<T>(setter: (value: T) => void) {
     return (value: T) => {

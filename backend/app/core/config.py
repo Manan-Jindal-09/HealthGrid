@@ -111,6 +111,17 @@ class Settings(BaseSettings):
     resource_fresh_max_minutes: int = Field(default=30, ge=1, le=1440)
     resource_aging_max_minutes: int = Field(default=120, ge=2, le=10080)
 
+    # ---------- Real-time (WebSockets, Stage 5) ----------
+    ws_ticket_ttl_seconds: int = Field(default=30, ge=5, le=120)
+    ws_max_connections_per_user: int = Field(default=5, ge=1, le=20)
+    ws_max_subscriptions: int = Field(default=50, ge=5, le=500)
+    ws_max_message_bytes: int = Field(default=4096, ge=256, le=65536)
+    # Clients ping every ws_heartbeat_seconds; silence longer than the idle timeout closes.
+    ws_heartbeat_seconds: int = Field(default=25, ge=5, le=120)
+    ws_idle_timeout_seconds: int = Field(default=75, ge=10, le=600)
+    # How often an open connection re-checks that its login session is still valid.
+    ws_session_check_seconds: int = Field(default=60, ge=5, le=600)
+
     # ---------- Emergency requests ----------
     # A request that no hospital has answered (or that was never sent to one) expires
     # after this time, so it never looks "still waiting" forever.

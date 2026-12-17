@@ -13,6 +13,9 @@ import { Modal } from '../../components/ui/Modal'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { useAsyncData } from '../../hooks/useAsyncData'
 import { usePolling } from '../../hooks/usePolling'
+import { useIsLive, useLiveReload } from '../../hooks/useRealtime'
+import { eventRequestId } from '../../services/realtime/realtime.events'
+import { EMERGENCY_EVENTS, channels } from '../../services/realtime/realtime.types'
 import { toApiError } from '../../services/api'
 import { searchHospitals } from '../../services/discovery.service'
 import { cancelMyRequest, getMyRequest, selectHospitalForRequest } from '../../services/emergency.service'
@@ -149,8 +152,15 @@ export default function RequestDetailsPage() {
   const { data, error, loading, reload, setData } = useAsyncData(() => getMyRequest(requestId), [requestId])
   const [cancelling, setCancelling] = useState(false)
   const [choosing, setChoosing] = useState(false)
-  // Poll only while the request can still change and the tab is visible (WebSockets: Stage 5).
-  usePolling(reload, POLL_MS, Boolean(data?.is_active))
+  // Live: status changes arrive over the WebSocket; the page then re-reads the request.
+  useLiveReload(reload, {
+    types: EMERGENCY_EVENTS,
+    channel: requestId ? channels.request(requestId) : null,
+    match: (event) => eventRequestId(event) === requestId,
+  })
+  // Fallback while live updates are unavailable: poll an open request.
+  const live = useIsLive()
+  usePolling(reload, POLL_MS, Boolean(data?.is_active) && !live)
 
   if (loading && !data) return <LoadingBlock label="Loading request…" />
   if (error && !data) return <ErrorBlock error={error} onRetry={reload} />

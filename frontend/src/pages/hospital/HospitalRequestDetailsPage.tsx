@@ -11,6 +11,9 @@ import { ErrorBlock, LoadingBlock } from '../../components/ui/DataStates'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { useAsyncData } from '../../hooks/useAsyncData'
 import { usePolling } from '../../hooks/usePolling'
+import { useIsLive, useLiveReload } from '../../hooks/useRealtime'
+import { eventRequestId } from '../../services/realtime/realtime.events'
+import { EMERGENCY_EVENTS } from '../../services/realtime/realtime.types'
 import { toApiError } from '../../services/api'
 import {
   acceptRequest,
@@ -72,7 +75,16 @@ export default function HospitalRequestDetailsPage() {
   )
   const [action, setAction] = useState<Action | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  usePolling(reload, 20000, data?.status === 'pending_hospital_review' || data?.status === 'accepted')
+  useLiveReload(reload, {
+    types: EMERGENCY_EVENTS,
+    match: (event) => eventRequestId(event) === requestId,
+  })
+  const live = useIsLive()
+  usePolling(
+    reload,
+    20000,
+    !live && (data?.status === 'pending_hospital_review' || data?.status === 'accepted'),
+  )
 
   if (loading && !data) return <LoadingBlock label="Loading request…" />
   if (error && !data) return <ErrorBlock error={error} onRetry={reload} />

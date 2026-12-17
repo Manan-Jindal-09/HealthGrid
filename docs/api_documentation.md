@@ -348,6 +348,25 @@ id → 404 `emergency_request_not_found`.
 Invalid transitions → 409 `invalid_status_transition`; an overdue request answers 409
 `emergency_request_expired` (and is moved to `expired`). Another hospital's request → 404.
 
+### Stage 5: real-time synchronisation
+
+Full catalogue and examples: [`docs/realtime.md`](realtime.md).
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/realtime/ticket` | Bearer. Returns `{ticket, expires_in: 30, websocket_path: "/api/ws"}`; 30 per user per minute |
+| WS | `/api/ws?ticket=…` | Event stream. Origin must be allowed (else 403/4403); invalid ticket → `connection.error` + 4401 |
+
+Client → server: `{"type":"subscribe","channel":"request:{id}"}`, `{"type":"unsubscribe",…}`,
+`{"type":"ping"}` (max 4 KiB). Server → client: envelope
+`{event_id, event_type, event_version, timestamp, data}` with `connection.ready`,
+`connection.error`, `subscription.confirmed|rejected`, `pong`, `resource.created|updated|
+availability_changed|verification_changed`, `emergency_request.created|accepted|declined|
+cancelled|completed|status_changed`, `hospital.verification_changed`.
+
+Channels: `user:{id}`, `hospital:{id}`, `verification` (joined automatically by role),
+`request:{id}`, `public:hospital:{id}`, `public:resources` (on request, checked on the server).
+
 ## Planned endpoints
 
 | Module (stage) | Endpoints | Roles |
@@ -357,4 +376,4 @@ Invalid transitions → 409 `invalid_status_transition`; an overdue request answ
 | Assignments (7) | `POST /api/emergencies/{id}/ambulance-request` · `GET /api/assignments/{id}` · `POST /api/assignments/{id}/accept` · `POST /api/assignments/{id}/decline` · `PATCH /api/assignments/{id}/status` · `POST /api/assignments/{id}/destination-change/propose` · `POST /api/assignments/{id}/destination-change/confirm` | per action |
 | Routing (7) | `GET /api/routing/route?from=lat,lng&to=lat,lng` | authenticated |
 | Audit (5) | `GET /api/audit?entity_type&entity_id` | hospital_admin (own), verification_staff |
-| Real-time (5) | `WS /ws` → `auth`, `subscribe {channel}`; channels `hospital:{id}`, `emergency:{id}`, `ambulance:{id}`; events `resource.updated`, `emergency.status_changed`, `response.updated`, `ambulance.location`, `assignment.status_changed`, `recommendation.invalidated` | channel ACL server-side |
+| Real-time additions (6–7) | channels `ambulance:{id}`, assignment channels; events `ambulance.location`, `assignment.status_changed`, `recommendation.invalidated` on the Stage 5 WebSocket | channel ACL server-side |

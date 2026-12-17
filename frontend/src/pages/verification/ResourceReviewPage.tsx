@@ -44,7 +44,7 @@ export default function ResourceReviewPage() {
         badges={
           <>
             <ResourceVerificationBadge status={resource.verification_status} />
-            <FreshnessBadge status={resource.freshness_status} />
+            <FreshnessBadge status={resource.freshness_status} updatedAt={resource.last_updated_at} />
           </>
         }
         description={

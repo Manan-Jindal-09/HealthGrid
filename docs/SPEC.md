@@ -534,3 +534,18 @@ changing its scope. Details live in `docs/architecture.md` and `docs/api_documen
 - Concurrent updates are protected by row locks plus optimistic versions (409 on conflict).
 - Not built (by design): specialist weekly schedules, appointment booking, ownership
   transfer between administrators.
+
+### Module 7 — Real-time infrastructure (Stage 5, complete)
+
+- WebSockets on `/api/ws` with Redis Pub/Sub fan-out inside the monolith; no notification
+  engine. Events are published only after the database commit and carry minimal,
+  per-audience data; REST stays the source of truth and clients resynchronise after every
+  reconnect (no guaranteed delivery is claimed).
+- Authentication uses a single-use 30-second ticket obtained with the normal access token;
+  subscriptions are authorised on the server with the same ownership rules as REST.
+- The spec's example (ICU 5 → 2) works end to end: validate → transaction → history →
+  commit → event → authorised patient and hospital pages update without refresh. Step 5
+  (matching revalidation) arrives with Stage 6.
+- Audit logging is provided by the append-only per-domain history tables; a generic
+  `audit_logs` table is pending the owner's decision.
+- Details: `docs/realtime.md`.

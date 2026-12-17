@@ -18,17 +18,27 @@ from app.core.logging_config import configure_logging
 from app.core.redis_client import close_redis
 from app.database.connection import engine
 from app.modules.health.router import root_router
+from app.realtime.manager import ConnectionManager
+from app.realtime.subscriber import RedisSubscriber
 
 logger = logging.getLogger("healthgrid")
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     logger.info(
         "Starting %s v%s (%s)", settings.app_name, settings.app_version, settings.environment
     )
+    # Real-time: one connection manager and one Redis subscriber per worker process.
+    manager = ConnectionManager(max_per_user=settings.ws_max_connections_per_user)
+    subscriber = RedisSubscriber(manager)
+    app.state.realtime_manager = manager
+    app.state.realtime_subscriber = subscriber
+    subscriber.start()
     yield
+    await manager.close_all()
+    await subscriber.stop()
     close_redis()
     engine.dispose()
     logger.info("Shutdown complete")

@@ -11,6 +11,8 @@ import { Card } from '../../components/ui/Card'
 import { ErrorBlock, LoadingBlock } from '../../components/ui/DataStates'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { useAsyncData } from '../../hooks/useAsyncData'
+import { useLiveReload } from '../../hooks/useRealtime'
+import { EMERGENCY_EVENTS, RESOURCE_EVENTS } from '../../services/realtime/realtime.types'
 import { getMyHospital } from '../../services/hospitals.service'
 import { getResourceSummary } from '../../services/resources.service'
 import { listHospitalRequests } from '../../services/emergency.service'
@@ -69,8 +71,12 @@ export default function HospitalDashboardPage() {
   const hospital = useAsyncData(getMyHospital, [])
   const summary = useAsyncData(getResourceSummary, [])
   const waiting = useAsyncData(() => listHospitalRequests({ status: 'pending_hospital_review' }), [])
+  // Live updates: counts and summaries are re-read from the API (source of truth).
+  useLiveReload(summary.reload, { types: RESOURCE_EVENTS })
+  useLiveReload(waiting.reload, { types: EMERGENCY_EVENTS })
+  useLiveReload(hospital.reload, { types: ['hospital.verification_changed'] })
 
-  if (hospital.loading || summary.loading) return <LoadingBlock label="Loading your hospital…" />
+  if ((hospital.loading && !hospital.data) || (summary.loading && !summary.data)) return <LoadingBlock label="Loading your hospital…" />
   if (hospital.error || !hospital.data)
     return hospital.error ? <ErrorBlock error={hospital.error} onRetry={hospital.reload} /> : null
   if (summary.error || !summary.data)
@@ -154,7 +160,7 @@ export default function HospitalDashboardPage() {
                     <span className="font-medium text-slate-800">{item.resource_name}</span>
                     <span className="flex items-center gap-2 text-slate-500">
                       {timeAgo(item.last_updated_at)}
-                      <FreshnessBadge status={item.freshness_status} />
+                      <FreshnessBadge status={item.freshness_status} updatedAt={item.last_updated_at} />
                     </span>
                   </li>
                 ))}

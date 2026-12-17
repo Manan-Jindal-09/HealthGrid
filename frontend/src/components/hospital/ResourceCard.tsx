@@ -55,7 +55,7 @@ export function ResourceCard({
         {!resource.is_active && <ActiveBadge active={false} />}
       </div>
       <div className="mt-3 flex flex-wrap gap-1.5">
-        <FreshnessBadge status={resource.freshness_status} />
+        <FreshnessBadge status={resource.freshness_status} updatedAt={resource.last_updated_at} />
         <ResourceVerificationBadge status={resource.verification_status} />
       </div>
 

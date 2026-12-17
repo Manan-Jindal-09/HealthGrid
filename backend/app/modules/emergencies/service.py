@@ -71,6 +71,7 @@ from app.modules.emergencies.schemas import (
 )
 from app.modules.hospitals.service import ensure_hospital_writable, get_own_hospital
 from app.modules.patients.service import get_patient
+from app.realtime import events
 
 logger = logging.getLogger("healthgrid.emergencies")
 
@@ -131,6 +132,18 @@ def _record(
     )
 
 
+def _publish(
+    db: Session, request: EmergencyRequest, previous: S | None, *, created: bool = False
+) -> None:
+    """Call only after ``db.commit()``: real-time notice to the patient and the
+    assigned hospital (ids and status only, never medical details)."""
+    patient_user_id = db.scalar(select(Patient.user_id).where(Patient.id == request.patient_id))
+    if patient_user_id is not None:
+        events.emergency_request_changed(
+            request, patient_user_id, previous_status=previous, created=created
+        )
+
+
 def _transition(
     db: Session, request: EmergencyRequest, action: str, actor: User | None, reason: str | None
 ) -> None:
@@ -179,15 +192,19 @@ def _expire_overdue(db: Session, *scope: ColumnElement[bool]) -> None:
         .with_for_update(skip_locked=True)
     ).all()
     if overdue:
-        for request in overdue:
-            _expire_if_overdue(db, request)
+        previous = {request.id: request.status for request in overdue}
+        expired = [request for request in overdue if _expire_if_overdue(db, request)]
         db.commit()
+        for request in expired:
+            _publish(db, request, previous[request.id])
         logger.info("Expired %d overdue emergency request(s)", len(overdue))
 
 
 def _raise_if_expired(db: Session, request: EmergencyRequest) -> None:
+    previous = request.status
     if _expire_if_overdue(db, request):
         db.commit()
+        _publish(db, request, previous)
         raise ConflictError(
             "This request has expired because nobody responded in time.",
             code="emergency_request_expired",
@@ -304,6 +321,7 @@ def create_request(
                 continue
             raise
         db.refresh(request)
+        _publish(db, request, None, created=True)
         # Never log descriptions or symptoms: ids only.
         logger.info(
             "Emergency request created id=%s hospital_id=%s", request.id, request.hospital_id
@@ -474,10 +492,12 @@ def cancel_own(
     patient = get_patient(db, user.id)
     request = _own_request(db, patient, request_id, for_update=True)
     _raise_if_expired(db, request)
+    previous = request.status
     _transition(db, request, "cancel", user, data.reason or "Cancelled by the patient.")
     request.cancelled_at = _now()
     request.cancellation_reason = data.reason
     db.commit()
+    _publish(db, request, previous)
     logger.info("Emergency request cancelled by patient id=%s", request.id)
     return _patient_detail(db, request)
 
@@ -500,6 +520,7 @@ def select_hospital(
     request.expires_at = _expiry()  # the hospital gets the full response window
     _transition(db, request, "send_to_hospital", user, f"Sent to {hospital.name}.")
     db.commit()
+    _publish(db, request, S.SUBMITTED)
     return _patient_detail(db, request)
 
 
@@ -663,6 +684,7 @@ def accept(
     request = _respond(db, user, request_id, "accept", data.note or "Accepted by the hospital.")
     request.hospital_note = data.note
     db.commit()
+    _publish(db, request, S.PENDING_HOSPITAL_REVIEW)
     logger.info("Emergency request accepted id=%s hospital_id=%s", request.id, user.hospital_id)
     return _hospital_detail(db, request)
 
@@ -673,6 +695,7 @@ def decline(
     request = _respond(db, user, request_id, "decline", data.reason)
     request.decline_reason = data.reason
     db.commit()
+    _publish(db, request, S.PENDING_HOSPITAL_REVIEW)
     logger.info("Emergency request declined id=%s hospital_id=%s", request.id, user.hospital_id)
     return _hospital_detail(db, request)
 
@@ -684,5 +707,6 @@ def complete(
         db, user, request_id, "complete", data.note or "Marked completed by the hospital."
     )
     db.commit()
+    _publish(db, request, S.ACCEPTED)
     logger.info("Emergency request completed id=%s hospital_id=%s", request.id, user.hospital_id)
     return _hospital_detail(db, request)

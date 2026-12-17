@@ -125,7 +125,15 @@ Each module under `backend/app/modules/<name>/` contains:
 | AD-41 | Unassigned requests are visible to no hospital; the patient chooses (no automatic matching) | Matching and recommendations are Stage 6; no uncontrolled broadcast of patient data. |
 | AD-42 | Discovery extends `GET /api/hospitals` (filters, PostGIS distance, per-category summaries in grouped queries) | One public API, no N+1 queries, no patient data stored. |
 | AD-43 | Patient location: asked only on a button press, kept in memory for the session, rounded to ~100 m for searches, stored only if saved in the profile | Location privacy without blocking use. |
-| AD-44 | Polling (20–30 s, only while visible and active) instead of WebSockets | Reliable status updates now; replaced by WebSockets in Stage 5. |
+| AD-44 | Polling (20–30 s, only while visible and active) instead of WebSockets | Reliable status updates now; replaced by WebSockets in Stage 5 (polling remains only as the fallback while live updates are unavailable). |
+| AD-45 | FastAPI WebSockets + Redis Pub/Sub (one bus channel `hg:rt:events`) inside the monolith; per-worker connection manager and subscriber | Multi-worker delivery without a broker or a separate service. |
+| AD-46 | Events are published only after `db.commit()`, best effort; no transactional outbox | A rolled-back change never produces an event; REST resync covers lost hints. Outbox is the extension point if guarantees are needed. |
+| AD-47 | WebSocket auth by single-use 30 s ticket (`POST /api/realtime/ticket`, SHA-256 in Redis, bound to session + `token_version`) | Browsers cannot send headers on WebSockets; access/refresh tokens never appear in URLs or logs. |
+| AD-48 | Logical channels with a fixed grammar, every subscription checked against the database; default channels joined on connect | No client-chosen Redis channels; ownership rules identical to REST. |
+| AD-49 | Minimal per-audience payloads: no medical text, phone, coordinates, notes or reasons; public resource events only for approved hospitals | Events can reach many sockets; details stay behind authorised REST. |
+| AD-50 | REST is the source of truth: pages re-read after events and after every reconnect; resource rows patched only for a newer `version` | Pub/Sub is not durable; stale events never overwrite newer data. |
+| AD-51 | One `RealtimeClient` per tab (context), exponential backoff with jitter, heartbeat, `offline`/`online` handling, event de-duplication | No socket per component; no reconnect storms. |
+| AD-52 | Freshness labels age on the client from `last_updated_at` using the server's thresholds, never fresher than the server's label | Data becomes stale without any event; clock-skew safe. |
 
 ## 6. Request flow (Stage 1)
 
@@ -310,7 +318,30 @@ cancel (patient): submitted | pending_hospital_review | accepted ──► cance
   medical details only if shared. Public endpoints never include patient data.
 - Request creation is rate-limited (10/h) and capped at 3 open requests per patient.
 
-## 11. Interoperability (future)
+## 11. Real-time synchronisation (Stage 5)
+
+```
+REST action → service (lock, change, history) → db.commit()
+   → realtime/events.py (audiences, payloads) → Redis PUBLISH hg:rt:events
+   → every worker: subscriber (validate, de-dup) → manager → authorised sockets
+   → browser RealtimeClient → useLiveReload / row patch → REST re-read
+```
+
+- `POST /api/realtime/ticket` (Bearer) → `WS /api/ws?ticket=…`. Origin allow-list, single-use
+  ticket, account + session checks on connect and every 60 s.
+- Channels: `user:{id}`, `hospital:{id}` (admins), `verification` (staff), `request:{id}`
+  (owner patient / assigned hospital), `public:hospital:{id}` and `public:resources`
+  (approved hospitals only).
+- Events: `resource.*`, `emergency_request.*`, `hospital.verification_changed`, plus
+  `connection.*`, `subscription.*`, `pong`.
+- Redis outage: REST unaffected, publishing logs a warning, subscriber reconnects with backoff,
+  clients show "Reconnecting…/Offline" and resync afterwards.
+- Redis keys added: `hg:auth:ott:ws-ticket:*` (ticket hashes, 30 s) and the Pub/Sub channel
+  `hg:rt:events` (no stored data).
+
+Full design, event catalogue, close codes and limits: `docs/realtime.md`.
+
+## 12. Interoperability (future)
 
 Tables keep `external_id` columns so hospitals, departments, specialists and resources
 can later map to HL7 FHIR `Organization`, `HealthcareService`, `PractitionerRole` and

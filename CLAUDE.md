@@ -105,6 +105,22 @@ Read these before any change:
   for searches (`approximate()`), never persist unless the patient saves it.
 - No automatic matching, ranking or triage here (Stage 6 owns matching).
 
+## Real-time rules (Stage 5)
+
+- Publish events only from services, after `db.commit()`, via `app/realtime/events.py`
+  (never from routers or WebSocket handlers). Publishing is best effort and must never fail
+  the request.
+- Event payloads are minimal per audience: never medical text, phone numbers, coordinates,
+  notes or reasons; public resource events only for approved, active hospitals. New event
+  types go into `realtime/schemas.py` and `services/realtime/realtime.types.ts`.
+- New channels need a grammar entry in `realtime/channels.py` and a rule in
+  `realtime/authorization.py` (default deny). Clients never name Redis channels.
+- WebSocket auth only via `POST /api/realtime/ticket`; never put tokens in URLs.
+- Frontend: never open sockets in components; use `useLiveReload` / `useRealtimeEvents` /
+  `useRealtimeChannel` from `hooks/useRealtime.ts`. REST is the source of truth: reload on
+  events and on resync; patch rows only for a newer `version`.
+- Tests mock the socket globally (`src/test/realtime.ts`); drive events with `realtime.emit`.
+
 ## Frontend conventions (`frontend/`)
 
 - React 19 + TypeScript (strict) + Vite + Tailwind v4 + React Router + Axios.

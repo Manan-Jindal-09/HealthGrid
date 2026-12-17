@@ -9,6 +9,8 @@ import { EmptyBlock, ErrorBlock, LoadingBlock } from '../../components/ui/DataSt
 import { approximate, usePatientLocation } from '../../context/patient-location'
 import { useAsyncData } from '../../hooks/useAsyncData'
 import { useAuth } from '../../hooks/useAuth'
+import { useLiveReload } from '../../hooks/useRealtime'
+import { EMERGENCY_EVENTS } from '../../services/realtime/realtime.types'
 import { nearbyHospitals } from '../../services/discovery.service'
 import { listMyRequests } from '../../services/emergency.service'
 import { getMyProfile } from '../../services/patients.service'
@@ -32,6 +34,9 @@ export default function PatientDashboardPage() {
   const profile = useAsyncData(getMyProfile, [])
   const active = useAsyncData(() => listMyRequests({ group: 'active', page_size: 5 }), [])
   const recent = useAsyncData(() => listMyRequests({ group: 'closed', page_size: 3 }), [])
+  // Status changes arrive on the patient's own channel (joined automatically).
+  useLiveReload(active.reload, { types: EMERGENCY_EVENTS })
+  useLiveReload(recent.reload, { types: EMERGENCY_EVENTS })
   const point = location ? approximate(location) : null
   const nearby = useAsyncData(
     () => (point ? nearbyHospitals(point.lat, point.lng, 25, 3) : Promise.resolve(null)),

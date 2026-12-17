@@ -28,6 +28,7 @@ logger = logging.getLogger("healthgrid.auth")
 class TokenPurpose(StrEnum):
     PASSWORD_RESET = "password-reset"
     OPERATOR_INVITATION = "operator-invitation"
+    WS_TICKET = "ws-ticket"  # Stage 5: single-use WebSocket ticket (30 s)
 
 
 @dataclass(frozen=True)

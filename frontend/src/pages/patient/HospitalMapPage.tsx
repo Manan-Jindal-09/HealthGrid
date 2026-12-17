@@ -6,6 +6,9 @@ import { EmptyBlock, ErrorBlock, LoadingBlock } from '../../components/ui/DataSt
 import { PageHeader } from '../../components/ui/PageHeader'
 import { approximate, usePatientLocation } from '../../context/patient-location'
 import { useAsyncData } from '../../hooks/useAsyncData'
+import { useLiveReload } from '../../hooks/useRealtime'
+import { eventHospitalId } from '../../services/realtime/realtime.events'
+import { RESOURCE_EVENTS, channels } from '../../services/realtime/realtime.types'
 import { searchHospitals } from '../../services/discovery.service'
 
 const MAP_RADIUS_KM = 50
@@ -29,6 +32,13 @@ export default function HospitalMapPage() {
   )
   const hospitals = results.data?.items ?? []
   const selected = hospitals.find((hospital) => hospital.id === selectedId) ?? null
+  // Up to 100 markers: listen to the public feed and keep only visible hospitals.
+  useLiveReload(results.reload, {
+    types: RESOURCE_EVENTS,
+    channel: channels.publicResources,
+    match: (event) => hospitals.some((hospital) => hospital.id === eventHospitalId(event)),
+    debounceMs: 2000,
+  })
 
   return (
     <div className="space-y-5">

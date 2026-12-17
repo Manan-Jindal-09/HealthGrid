@@ -1,15 +1,14 @@
 # HealthGrid — Development Progress
 
-_Last updated: 2026-12-17_
+_Last updated: 2026-12-18_
 
 ## Current position
 
-- **Completed stages:** Stage 1 ✅ · Stage 2 ✅ · Stage 3 ✅ · Stage 4 — Patient Portal ✅
+- **Completed stages:** Stage 1 ✅ · Stage 2 ✅ · Stage 3 ✅ · Stage 4 ✅ · Stage 5 — Real-time ✅
 - **Branches (stacked, none merged into `main` yet):** `main` (`af0a2ef`) ←
   `feat/stage-2-auth` (`e37434a`) ← `feat/stage-3-hospitals` (`7716b5c`) ←
-  `feat/stage-4-patient-portal` (Stage 4 commit)
-- **Next stage:** Stage 5 — Real-time Infrastructure (WebSockets, audit logging). Waiting for
-  the owner's go-ahead.
+  `feat/stage-4-patient-portal` (`10e555a`) ← `feat/stage-5-realtime` (Stage 5 commit)
+- **Next stage:** Stage 6 — Intelligent Hospital Matching. Waiting for the owner's go-ahead.
 
 ## STAGE 1 — PROJECT FOUNDATION ✅
 
@@ -151,10 +150,42 @@ resource verification request/verify/dispute, rejection and changes-requested fl
 | E2E (browser) | Second, unassigned request ("Submitted · no hospital selected") cancelled with a reason; 375 px viewport: no horizontal overflow on the form and discovery pages | ✅ |
 | E2E (browser) | Map page renders the hospital marker; OpenStreetMap tiles were blocked in this browser pane by `ERR_CERT_AUTHORITY_INVALID` (local network/certificate setup, not app code) | ⚠️ environment |
 
+## STAGE 5 — REAL-TIME INFRASTRUCTURE ✅
+
+- [✓] 5.1 Inspection: Parts 3 and 4 verified (321 backend + 118 frontend tests, committed `10e555a`); branch `feat/stage-5-realtime`; no migration needed
+- [✓] 5.2 Backend `app/realtime/`: event envelope + catalogue, logical channels, publisher (after commit, best effort), per-worker Redis subscriber (validation, de-duplication, reconnect), connection manager (bounded queues, per-user limit, slow-consumer close)
+- [✓] 5.3 Authentication: single-use 30 s tickets (`POST /api/realtime/ticket`, hashed in Redis, bound to session + `token_version`), Origin check, periodic session re-check, close codes; tickets redacted from Uvicorn logs
+- [✓] 5.4 Subscription authorisation per role (own user / own hospital / own or assigned request / approved hospitals' public channels / staff verification channel); unknown names denied
+- [✓] 5.5 Events from resources (create, details, availability, verification), emergency requests (created, accepted, declined, cancelled, completed, status_changed incl. send-to-hospital and expiry) and hospital verification; minimal per-audience payloads
+- [✓] 5.6 Frontend: `RealtimeClient` (backoff + jitter, heartbeat, offline/online, de-dup, ref-counted subscriptions, resync), `RealtimeProvider`, hooks, header status indicator, freshness labels that age in real time
+- [✓] 5.7 Live pages: hospital resources (row patch by version), hospital dashboard, hospital requests (+ new-request banner), request details (both sides), patient dashboard / my requests / discovery / hospital details / map, verification pages; polling only as fallback
+- [✓] 5.8 Tests, browser E2E, docs (`docs/realtime.md`), commit
+
+Audit logging: the per-domain append-only audit tables from Stages 3–4
+(`healthcare_resource_history`, `resource_verification_reviews`,
+`hospital_verification_reviews`, `emergency_request_history`) record every change with
+actor and reason. A generic `audit_logs` table was not added (no migration in Stage 5);
+see the open items.
+
+### Verified results (2026-12-18)
+
+| Area | Check | Result |
+|---|---|---|
+| Backend | pytest **353/353** (321 earlier + 32 Stage 5); Ruff check + format clean | ✅ |
+| Backend | WebSocket auth: no/invalid/used ticket 4401, access token rejected as ticket, bad or missing Origin 4403, revoked session and deactivated user rejected, open socket closed 4401 after revocation | ✅ |
+| Backend | Subscriptions: own request ✓; other patient's request, other hospital, private hospital channel, `verification` as patient/admin, unapproved hospital's public channel, raw Redis names, `*` all rejected | ✅ |
+| Backend | Delivery: patient + assigned hospital only; unrelated patient/hospital receive nothing; no description, phone, coordinates, notes or reasons in events; public payload has no reserved/out-of-service counts; pending hospitals not broadcast publicly | ✅ |
+| Backend | 409 stale version and 422 over-allocation publish nothing; REST still 201 when Redis publish fails | ✅ |
+| Backend | Two managers (= two workers) both receive a published event; subscriber reconnects after a Redis outage; malformed and duplicate bus messages dropped; slow consumer closed 1013 | ✅ |
+| Frontend | Vitest **138/138** (118 earlier + 20 Stage 5); oxlint, `tsc -b`, production build clean (main chunk 477 kB) | ✅ |
+| E2E (browser) | Admin on `127.0.0.1:5173` and patient on `localhost:5173` (separate cookies), both "Live updates on". Admin ICU 15→11 occupied: patient details page (not reloaded) shows 5 available, Fresh | ✅ |
+| E2E (browser) | Patient submits ER-261217-C2JZEG: admin requests page shows "New request ER-261217-C2JZEG is waiting for your review" and 2 requests without reload, no medical text. Admin accepts with note: patient tracking page shows "Accepted by hospital", note, 3-entry timeline | ✅ |
+| E2E (browser) | Patient goes offline (indicator "Offline — showing latest available data"), admin sets 13 occupied, patient still shows 5; back online → "Live updates on" and 3 available (REST resync) | ✅ |
+| E2E (browser) | Admin signs out: server logs `WebSocket closed … code=0`; indicator removed. Handshake log lines show `ticket=[redacted]` | ✅ |
+
 ## Pending
 
 ### Later stages
-- [ ] Stage 5 — Real-time Infrastructure
 - [ ] Stage 6 — Intelligent Hospital Matching
 - [ ] Stage 7 — Ambulance Coordination
 - [ ] Stage 8 — Testing and Deployment (includes Content-Security-Policy, proxy headers, email delivery decision)
@@ -164,6 +195,9 @@ resource verification request/verify/dispute, rejection and changes-requested fl
 - [ ] After the first push, confirm the GitHub Actions CI run passes (written in Stage 1, not yet run on GitHub).
 - [ ] Merge `feat/stage-2-auth`, `feat/stage-3-hospitals` and `feat/stage-4-patient-portal` into `main` when satisfied.
 - [ ] Optional: the Stage 4 browser test added a synthetic patient (`meena.patient.e2e4@healthgrid.example`) with two requests (one accepted, one cancelled).
+- [ ] Decide whether a generic `audit_logs` table (spec §6) is still wanted beside the per-domain append-only history tables; it needs a migration.
+- [ ] Production reverse proxy must forward WebSocket upgrades on `/api/ws` (Stage 8).
+- [ ] Optional: the Stage 5 browser test added request ER-261217-C2JZEG (accepted) for the synthetic patient and changed the synthetic hospital's ICU counts.
 - [ ] Check whether OpenStreetMap tiles load in your normal browser (they were blocked by a certificate error in the in-app browser).
 - [ ] Optional: the Stage 3 browser test left a synthetic approved hospital ("Riverside Care
   Hospital (synthetic E2E)") with admin `ritu.admin.e2e3@` and staff `nora.staff.e2e3@healthgrid.example`
@@ -199,6 +233,11 @@ resource verification request/verify/dispute, rejection and changes-requested fl
 | B-19 | 4.5 | Test expected cancel vs accept to conflict, but accept-then-cancel is a legal sequence | Race test uses cancel vs decline (mutually exclusive) | Fixed |
 | B-20 | 4.6 | Lazy routes on a cold Vitest cache took longer than the 5 s async waits under 12 parallel workers | `maxWorkers: 4`, 15 s async waits; suite stable | Fixed |
 | B-21 | 4.8 | Found in the browser: "Next" and "Submit request" were the same reused button in the same place, so a double click on the Contact step could submit without reading the review | Separate button nodes plus an 800 ms guard after the review step appears; regression test | Fixed + tested |
+| B-22 | 5.4 | Async Redis subscriber stalled ~7 s per connection attempt (redis-py default retry policy), so outages and recovery were noticed late | Subscriber client uses no library retries; its own capped backoff with jitter | Fixed + tested |
+| B-23 | 5.6 | Found by unit test: after a reconnect the client re-sent subscriptions before marking itself connected, so `send()` dropped them | State set to `connected` before re-subscribing | Fixed + tested |
+| B-24 | 5.6 | Hospital dashboard would swap to a full-page spinner on every live reload | Spinner only while no data has loaded yet | Fixed |
+| B-25 | 5.7 | Status indicator rendered twice (desktop and mobile slots): duplicate live region | One responsive indicator (short text on phones, full text for screen readers) | Fixed + tested |
+| B-26 | 5.8 | Found in the browser: Uvicorn logged the full `/api/ws?ticket=…` handshake URL | Logging filter redacts `ticket=` on Uvicorn loggers; regression test | Fixed + verified |
 
 ## Architectural decisions
 
@@ -222,6 +261,11 @@ Stage 4: emergency request state machine with row locks and history · idempoten
 lazy expiry · consent-based medical snapshot · unassigned requests invisible to hospitals ·
 discovery via the existing hospitals API with PostGIS distance · location asked only on
 user action, rounded, kept in memory · polling until WebSockets (AD-37 … AD-44).
+Stage 5: WebSockets + Redis Pub/Sub in the monolith, REST stays the source of truth ·
+publish after commit, best effort, no outbox · single-use 30 s tickets instead of tokens in
+URLs · server-side channel ACL · minimal per-audience payloads · resync on reconnect ·
+version-guarded row patches · freshness ages on the client from server thresholds
+(AD-45 … AD-52). Details: `docs/realtime.md`.
 
 ## Important configuration
 
@@ -251,6 +295,10 @@ Authentication settings (`.env`, defaults in `app/core/config.py`):
 | `RESOURCE_AGING_MAX_MINUTES` | 120 | "aging" up to this age, then "stale"; must be larger than the fresh threshold |
 | `EMERGENCY_REQUEST_EXPIRY_MINUTES` | 60 | Unanswered / unassigned requests expire after this |
 | `EMERGENCY_MAX_ACTIVE_REQUESTS` | 3 | Open requests per patient |
+| `WS_TICKET_TTL_SECONDS` | 30 | WebSocket ticket lifetime (single use) |
+| `WS_MAX_CONNECTIONS_PER_USER` | 5 | Oldest connection closed with 4409 beyond this |
+| `WS_HEARTBEAT_SECONDS` / `WS_IDLE_TIMEOUT_SECONDS` | 25 / 75 | Client ping interval / server idle close |
+| `WS_SESSION_CHECK_SECONDS` | 60 | Open connections re-check the login session |
 
 ## Commands
 

@@ -7,6 +7,8 @@ import { EmptyBlock, ErrorBlock, LoadingBlock } from '../../components/ui/DataSt
 import { PageHeader } from '../../components/ui/PageHeader'
 import { Pagination } from '../../components/ui/Pagination'
 import { useAsyncData } from '../../hooks/useAsyncData'
+import { useLiveReload } from '../../hooks/useRealtime'
+import { EMERGENCY_EVENTS } from '../../services/realtime/realtime.types'
 import { listMyRequests } from '../../services/emergency.service'
 import { STATUS_LABELS, type EmergencyStatus } from '../../types/emergency'
 
@@ -25,6 +27,7 @@ export default function MyRequestsPage() {
     () => listMyRequests({ group, status: status || undefined, page, page_size: 10 }),
     [group, status, page],
   )
+  useLiveReload(requests.reload, { types: EMERGENCY_EVENTS })
   return (
     <div className="space-y-5">
       <PageHeader

@@ -11,12 +11,14 @@ import { Card } from '../../components/ui/Card'
 import { ErrorBlock, LoadingBlock } from '../../components/ui/DataStates'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { useAsyncData } from '../../hooks/useAsyncData'
+import { useLiveReload } from '../../hooks/useRealtime'
 import { toApiError } from '../../services/api'
 import { getMyVerification, resubmitMyHospital } from '../../services/hospitals.service'
 
 export default function HospitalVerificationPage() {
   const { data, error, loading, reload } = useAsyncData(getMyVerification, [])
   const [resubmitting, setResubmitting] = useState(false)
+  useLiveReload(reload, { types: ['hospital.verification_changed'] })
   const [notice, setNotice] = useState<string | null>(null)
 
   if (loading && !data) return <LoadingBlock label="Loading verification status…" />

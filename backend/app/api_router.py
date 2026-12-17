@@ -21,6 +21,7 @@ from app.modules.resources.router import router as resources_router
 from app.modules.specialists.router import router as specialists_router
 from app.modules.users.router import router as users_router
 from app.modules.verification.router import router as verification_router
+from app.realtime.router import router as realtime_router
 
 api_router = APIRouter()
 api_router.include_router(health_router)
@@ -36,3 +37,4 @@ api_router.include_router(resources_router)
 api_router.include_router(hospitals_router)
 api_router.include_router(verification_router)
 api_router.include_router(emergencies_router)
+api_router.include_router(realtime_router)

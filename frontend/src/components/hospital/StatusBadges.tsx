@@ -1,3 +1,5 @@
+import { useNow } from '../../hooks/useNow'
+import { currentFreshness } from '../../utils/freshness'
 import {
   BadgeCheck,
   Building2,
@@ -54,13 +56,19 @@ const FRESHNESS: Record<FreshnessStatus, [BadgeTone, LucideIcon]> = {
   unknown: ['neutral', CircleHelp],
 }
 
-export function FreshnessBadge({ status }: { status: FreshnessStatus }) {
-  const [tone, icon] = FRESHNESS[status]
+/**
+ * Pass ``updatedAt`` to keep the label current as time passes (a resource becomes
+ * stale without any update event); without it the server's label is shown as is.
+ */
+export function FreshnessBadge({ status, updatedAt }: { status: FreshnessStatus; updatedAt?: string | null }) {
+  const now = useNow()
+  const shown = currentFreshness(status, updatedAt, now)
+  const [tone, icon] = FRESHNESS[shown]
   return (
     <Badge
       tone={tone}
       icon={icon}
-      label={FRESHNESS_LABELS[status]}
+      label={FRESHNESS_LABELS[shown]}
       context="Data freshness"
       title="How recently the availability was reported. Not the same as verification."
     />

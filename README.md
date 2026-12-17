@@ -29,7 +29,7 @@ crews coordinate pickups and hospital arrivals with live GPS tracking.
 | ✅ Hospital registration, verification workflow, departments, specialists | 3 |
 | ✅ Resource management (beds, ICU, ventilators, oxygen, diagnostics, facilities) with history, freshness and verification, concurrency-safe updates | 3 |
 | ✅ Patient profile, location, emergency requests and tracking, hospital discovery with filters, distance and map, hospital request review | 4 |
-| WebSocket real-time sync, audit logging | 5 |
+| ✅ WebSocket real-time sync (resources, emergency requests, verification) with reconnect and state recovery | 5 |
 | Intelligent hospital matching: hard filters, scoring, ranking, explanations, re-evaluation | 6 |
 | Ambulance assignment, GPS tracking, OSRM routing, ETA, alternative destination workflow | 7 |
 | Full test suite, CI/CD, deployment, demo | 8 |
@@ -225,6 +225,16 @@ Use synthetic data only, for example `@example.com` addresses.
 
 Unanswered requests expire after `EMERGENCY_REQUEST_EXPIRY_MINUTES` (default 60).
 
+### Live updates (Stage 5)
+
+Signed-in pages connect to `/api/ws` (through the Vite proxy in development) and show
+"Live updates on" in the header. Resource changes, new requests, acceptances and
+verification decisions appear without refreshing. To try it, use two browser profiles
+(or `localhost:5173` and `127.0.0.1:5173`, which keep separate cookies): one as a hospital
+admin, one as a patient. If the connection drops, the header says "Reconnecting…" or
+"Offline — showing latest available data", and pages re-read their data after reconnecting.
+Design and event catalogue: [docs/realtime.md](docs/realtime.md).
+
 ### Tests and checks
 
 Backend tests never touch development data: they use the database `healthgrid_test_db`
@@ -301,7 +311,7 @@ first, or set `BACKEND_PORT=8001`.
 2. ✅ Authentication and user management
 3. ✅ Hospital portal (profile, departments, specialists, resources, verification)
 4. ✅ Patient portal (profile, location, emergency requests, discovery)
-5. Real-time infrastructure (WebSockets, freshness, audit logging)
+5. ✅ Real-time infrastructure (WebSockets, live freshness)
 6. Intelligent hospital matching
 7. Ambulance coordination and routing (OSRM)
 8. Testing, CI/CD and deployment

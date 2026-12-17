@@ -1,4 +1,4 @@
-import { ArrowRight, RefreshCw } from 'lucide-react'
+import { ArrowRight, BellRing, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { SelectField } from '../../components/form/SelectField'
@@ -10,6 +10,9 @@ import { PageHeader } from '../../components/ui/PageHeader'
 import { Pagination } from '../../components/ui/Pagination'
 import { useAsyncData } from '../../hooks/useAsyncData'
 import { usePolling } from '../../hooks/usePolling'
+import { useIsLive, useLiveReload, useRealtimeEvents } from '../../hooks/useRealtime'
+import type { EmergencyEventData } from '../../services/realtime/realtime.types'
+import { EMERGENCY_EVENTS } from '../../services/realtime/realtime.types'
 import { listHospitalRequests } from '../../services/emergency.service'
 import { REQUEST_TYPE_LABELS, STATUS_LABELS, type EmergencyStatus } from '../../types/emergency'
 import { CATEGORY_LABELS } from '../../types/resource'
@@ -31,7 +34,18 @@ export default function HospitalRequestsPage() {
     () => listHospitalRequests({ status: status || undefined, page }),
     [status, page],
   )
-  usePolling(requests.reload, 30000, true) // new requests appear without a manual reload
+  // New and changed requests arrive on the hospital's channel; the list is re-read.
+  const [arrived, setArrived] = useState<string[]>([])
+  useLiveReload(requests.reload, { types: EMERGENCY_EVENTS })
+  useRealtimeEvents(['emergency_request.created', 'emergency_request.status_changed'], (event) => {
+    const data = event.data as unknown as EmergencyEventData
+    // Only the request number: never medical details in notices.
+    if (data.status === 'pending_hospital_review' && !arrived.includes(data.request_number)) {
+      setArrived((current) => [...current, data.request_number])
+    }
+  })
+  const live = useIsLive()
+  usePolling(requests.reload, 30000, !live) // fallback while live updates are unavailable
 
   return (
     <div className="space-y-5">
@@ -45,6 +59,22 @@ export default function HospitalRequestsPage() {
           </Button>
         }
       />
+      {arrived.length > 0 && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-900"
+        >
+          <span className="inline-flex items-center gap-2">
+            <BellRing className="size-4" aria-hidden="true" />
+            {arrived.length === 1
+              ? `New request ${arrived[0]} is waiting for your review.`
+              : `${arrived.length} new requests are waiting for your review.`}
+          </span>
+          <button type="button" className="font-medium underline underline-offset-2" onClick={() => setArrived([])}>
+            Dismiss
+          </button>
+        </div>
+      )}
       <SelectField
         label="Status"
         value={status}

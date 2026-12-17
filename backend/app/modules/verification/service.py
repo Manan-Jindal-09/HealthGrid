@@ -57,6 +57,7 @@ from app.modules.verification.schemas import (
     VerificationHospitalDetail,
     VerificationHospitalItem,
 )
+from app.realtime import events
 
 logger = logging.getLogger("healthgrid.verification")
 
@@ -227,6 +228,7 @@ def review_hospital(
         )
     )
     db.commit()
+    events.hospital_verification_changed(hospital, current, data.action)
     logger.info(
         "Hospital verification %s hospital_id=%s reviewer_id=%s",
         data.action,
@@ -357,6 +359,9 @@ def review_resource(
         reason=data.reason,
     )
     db.commit()
+    owner = db.get(Hospital, resource.hospital_id)
+    if owner is not None:
+        events.resource_verification_changed(resource, owner)
     logger.info(
         "Resource verification %s resource_id=%s reviewer_id=%s",
         data.decision,

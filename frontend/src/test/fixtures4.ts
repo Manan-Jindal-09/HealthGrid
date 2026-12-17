@@ -62,7 +62,7 @@ export function makeDiscoveryHospital(overrides: Partial<HospitalDiscoveryItem> 
         available_quantity: 2,
         operational_count: 0,
         verified_count: 0,
-        oldest_update_at: '2026-12-17T08:00:00Z',
+        oldest_update_at: new Date().toISOString(), // fresh now: badges age labels in real time
         freshness_status: 'fresh',
       },
     ],

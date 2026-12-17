@@ -14,6 +14,7 @@ import { EmptyBlock, ErrorBlock, LoadingBlock } from '../../components/ui/DataSt
 import { PageHeader } from '../../components/ui/PageHeader'
 import { Pagination } from '../../components/ui/Pagination'
 import { useAsyncData } from '../../hooks/useAsyncData'
+import { useLiveReload } from '../../hooks/useRealtime'
 import { listHospitalQueue, listResourceQueue } from '../../services/verification.service'
 import { HOSPITAL_TYPE_LABELS, type HospitalVerificationStatus } from '../../types/hospital'
 import { RESOURCE_VERIFICATION_LABELS, type ResourceVerificationStatus } from '../../types/resource'
@@ -34,6 +35,7 @@ function HospitalQueue() {
     () => listHospitalQueue({ status: HOSPITAL_FILTERS[filter].statuses, q: query.trim() || undefined, page }),
     [filter, query, page],
   )
+  useLiveReload(reload, { types: ['hospital.verification_changed'] })
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2">
@@ -92,6 +94,7 @@ function ResourceQueue() {
   const [status, setStatus] = useState<ResourceVerificationStatus>('pending_verification')
   const [page, setPage] = useState(1)
   const { data, error, loading, reload } = useAsyncData(() => listResourceQueue({ status, page }), [status, page])
+  useLiveReload(reload, { types: ['resource.verification_changed'] })
   return (
     <div className="space-y-4">
       <SelectField
@@ -122,7 +125,7 @@ function ResourceQueue() {
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="font-semibold text-slate-900">{resource.resource_name}</h3>
                       <ResourceVerificationBadge status={resource.verification_status} />
-                      <FreshnessBadge status={resource.freshness_status} />
+                      <FreshnessBadge status={resource.freshness_status} updatedAt={resource.last_updated_at} />
                     </div>
                     <p className="mt-0.5 text-sm text-slate-600">
                       {hospital_name}, {hospital_city} ·{' '}

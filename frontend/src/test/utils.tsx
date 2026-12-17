@@ -1,6 +1,7 @@
 import { render } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider, type InitialEntry } from 'react-router'
 import { AuthProvider } from '../context/AuthContext'
+import { RealtimeProvider } from '../context/RealtimeContext'
 import { vi } from 'vitest'
 import { ApiError } from '../services/api'
 import * as authService from '../services/auth.service'
@@ -12,7 +13,9 @@ export function renderApp(entry: InitialEntry) {
   const router = createMemoryRouter(routes, { initialEntries: [entry] })
   const view = render(
     <AuthProvider>
-      <RouterProvider router={router} />
+      <RealtimeProvider>
+        <RouterProvider router={router} />
+      </RealtimeProvider>
     </AuthProvider>,
   )
   return { router, ...view }

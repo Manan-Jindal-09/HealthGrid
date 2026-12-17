@@ -14,6 +14,9 @@ import { EmptyBlock, ErrorBlock, LoadingBlock } from '../../components/ui/DataSt
 import { PageHeader } from '../../components/ui/PageHeader'
 import { approximate, usePatientLocation } from '../../context/patient-location'
 import { useAsyncData } from '../../hooks/useAsyncData'
+import { useLiveReload } from '../../hooks/useRealtime'
+import { eventHospitalId } from '../../services/realtime/realtime.events'
+import { RESOURCE_EVENTS, channels } from '../../services/realtime/realtime.types'
 import {
   getPublicDepartments,
   getPublicHospital,
@@ -44,7 +47,7 @@ function ResourceRow({ resource }: { resource: ResourcePublic }) {
         </p>
       </div>
       <div className="flex flex-wrap gap-1.5">
-        <FreshnessBadge status={resource.freshness_status} />
+        <FreshnessBadge status={resource.freshness_status} updatedAt={resource.last_updated_at} />
         <ResourceVerificationBadge status={resource.verification_status} />
       </div>
     </li>
@@ -59,6 +62,11 @@ export default function PatientHospitalDetailsPage() {
   const departments = useAsyncData(() => getPublicDepartments(hospitalId), [hospitalId])
   const specialists = useAsyncData(() => getPublicSpecialists(hospitalId), [hospitalId])
   const resources = useAsyncData(() => getPublicResources(hospitalId), [hospitalId])
+  useLiveReload(resources.reload, {
+    types: RESOURCE_EVENTS,
+    channel: hospitalId ? channels.publicHospital(hospitalId) : null,
+    match: (event) => eventHospitalId(event) === hospitalId,
+  })
 
   if (hospital.loading && !hospital.data) return <LoadingBlock label="Loading hospital…" />
   if (hospital.error) return <ErrorBlock error={hospital.error} onRetry={hospital.reload} />

@@ -66,6 +66,8 @@ from app.modules.resources.schemas import (
     StaleResource,
     VerificationRequest,
 )
+from app.realtime import events
+from app.realtime.schemas import EventType
 
 logger = logging.getLogger("healthgrid.resources")
 
@@ -371,6 +373,13 @@ def _owned(
     return resource
 
 
+def _publish(db: Session, resource: HealthcareResource, event_type: EventType) -> None:
+    """After a successful commit only: tell connected clients (best effort)."""
+    hospital = db.get(Hospital, resource.hospital_id)
+    if hospital is not None:
+        events.resource_changed(resource, hospital, event_type)
+
+
 def check_version(resource: HealthcareResource, version: int) -> None:
     if resource.version != version:
         raise ConflictError(
@@ -469,6 +478,7 @@ def create_resource(db: Session, user: User, data: ResourceCreateRequest) -> Res
     )
     db.commit()
     logger.info("Resource created resource_id=%s hospital_id=%s", resource.id, hospital.id)
+    events.resource_changed(resource, hospital, EventType.RESOURCE_CREATED)
     return to_out(db, resource)
 
 
@@ -528,6 +538,7 @@ def update_availability(
     logger.info(
         "Resource availability updated resource_id=%s version=%s", resource.id, resource.version
     )
+    _publish(db, resource, EventType.RESOURCE_AVAILABILITY_CHANGED)
     return to_out(db, resource)
 
 
@@ -579,6 +590,7 @@ def update_details(
         actor=user,
     )
     db.commit()
+    _publish(db, resource, EventType.RESOURCE_UPDATED)
     return to_out(db, resource)
 
 
@@ -614,6 +626,7 @@ def request_verification(
         notes=data.note,
     )
     db.commit()
+    events.resource_verification_changed(resource, hospital)
     return to_out(db, resource)
 
 
