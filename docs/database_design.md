@@ -1,8 +1,8 @@
 # HealthGrid Database Design
 
-> **Status:** `users` and `patients` are implemented (Stage 2, migration `0002`). Every
-> other table below is still a plan and is created by the stage that needs it, through
-> Alembic. Alembic (`backend/alembic/versions/`) is the single source of truth;
+> **Status:** implemented: `users`, `patients` (Stage 2, migration `0002`) and the Stage 3
+> hospital and resource tables (migration `0003`). Tables marked with a later stage are
+> still a plan and are created by the stage that needs it, through Alembic. Alembic (`backend/alembic/versions/`) is the single source of truth;
 > `database/schema.sql` is generated from it (`database/generate_schema.py`).
 
 ## 1. Conventions
@@ -12,38 +12,38 @@
   default). Append-only tables use `bigint identity`.
 - Emails are `citext` (case-insensitive) with a unique constraint.
 - Timestamps: `timestamptz`; `created_at`, `updated_at` on mutable tables.
-- Soft delete (`deleted_at`) on users, hospitals, departments, specialists, ambulances.
+- Soft delete (`deleted_at`) on users, departments and specialists (later: ambulances);
+  hospitals and resources are deactivated with `is_active` instead.
   History and audit tables are append-only, never deleted.
 - Coordinates: `geography(Point, 4326)` with a GIST index.
 - Constraint names follow `app/database/base.py::NAMING_CONVENTION`
   (`pk_`, `fk_`, `uq_`, `ck_`, `ix_`) so migrations can be reversed reliably.
 - Over-allocation is prevented with `SELECT … FOR UPDATE` row locks inside a transaction,
   plus `CHECK` constraints and an optimistic-lock `version` column.
+- Audit/history tables are append-only twice over: the API has no update or delete route,
+  and a trigger (`reject_audit_modification()`) rejects `UPDATE` and `DELETE` on them.
 
 ## 2. ER diagram
 
 ```mermaid
 erDiagram
   users ||--o| patients : "has profile"
-  users }o--o| hospitals : "hospital_admin of"
-  hospitals ||--o{ hospital_verifications : reviewed_by
+  users }o--o| hospitals : "hospital_admin of (FK, Stage 3)"
+  hospitals ||--o{ hospital_verification_reviews : "verification history"
+  users ||--o{ hospital_verification_reviews : "acted (admin or staff)"
   hospitals ||--o{ departments : has
-  departments ||--o{ specialists : employs
+  departments ||--o{ specialists : "employs (same hospital, composite FK)"
   hospitals ||--o{ specialists : has
-  hospitals ||--o{ resources : owns
-  resources ||--o{ resource_history : logs
-  patients ||--o{ emergency_requests : submits
-  emergency_requests ||--o{ hospital_recommendations : produces
+  hospitals ||--o{ healthcare_resources : owns
+  healthcare_resources ||--o{ healthcare_resource_history : "every change"
+  healthcare_resources ||--o{ resource_verification_reviews : "verification audit"
+  patients ||--o{ emergency_requests : "submits (Stage 4)"
+  emergency_requests ||--o{ hospital_recommendations : "produces (Stage 6)"
   hospitals ||--o{ hospital_recommendations : ranked_in
-  emergency_requests ||--o{ hospital_emergency_responses : sent_to
-  hospitals ||--o{ hospital_emergency_responses : answers
-  users |o--o| ambulances : operates
-  hospitals |o--o{ ambulances : owns
+  users |o--o| ambulances : "operates (Stage 7)"
   ambulances ||--o{ ambulance_assignments : serves
   emergency_requests ||--o{ ambulance_assignments : fulfilled_by
-  hospitals ||--o{ ambulance_assignments : destination
   ambulances ||--o{ ambulance_locations : tracks
-  users ||--o{ audit_logs : performs
 ```
 
 ## 3. Enumerations
@@ -53,11 +53,19 @@ erDiagram
 | `user_role` | patient, hospital_admin, ambulance_operator, verification_staff (implemented) |
 | `patient_sex` | female, male, intersex, unknown (implemented) |
 | `blood_group` | A+, A-, B+, B-, AB+, AB-, O+, O- (implemented) |
-| `hospital_type` | government, private |
-| `hospital_verification_status` | pending, verified, rejected, suspended |
-| `resource_type` | general_bed, icu_bed, ventilator, oxygen_support, diagnostic_equipment, emergency_facility, other_equipment |
-| `data_verification` | hospital_reported, pending_verification, verified, disputed |
-| `update_source` | hospital_portal, system_reservation, verification_staff, seed_simulated, external_api |
+| `hospital_type` | general_hospital, multispecialty_hospital, super_specialty_hospital, clinic, medical_college_hospital, government_hospital, other (implemented) |
+| `hospital_ownership` | government, private, trust, other (implemented) |
+| `hospital_verification_status` | pending, under_review, approved, rejected, changes_requested (implemented) |
+| `hospital_review_action` | submitted, review_started, approved, rejected, changes_requested, resubmitted (implemented) |
+| `specialist_availability` | on_duty, on_call, off_duty (implemented) |
+| `resource_category` | general_beds, icu_beds, ventilators, oxygen_support, diagnostic_equipment, emergency_facilities, other (implemented) |
+| `resource_type` | general_bed, isolation_bed, icu_bed, nicu_bed, ventilator, oxygen_bed, oxygen_cylinder, oxygen_concentrator, ct_scanner, mri_scanner, x_ray, ultrasound, emergency_department, trauma_care, cath_lab, blood_bank, ambulance_service, other_equipment (implemented) |
+| `resource_tracking_mode` | count, status (implemented) |
+| `resource_operational_status` | operational, limited, unavailable (implemented) |
+| `resource_verification_status` | hospital_reported, pending_verification, verified, disputed (implemented) |
+| `resource_data_source` | hospital_admin, verification_staff, external_integration (implemented) |
+| `resource_change_type` | created, availability_updated, details_updated, deactivated, reactivated (implemented) |
+| `resource_verification_action` | requested, verified, disputed, reset (implemented) |
 | `emergency_status` | submitted, matched, hospital_requested, accepted, ambulance_assigned, in_transit, arrived, completed, cancelled |
 | `response_status` | pending, accepted, rejected, expired, withdrawn |
 | `ambulance_status` | available, assigned, en_route_to_patient, patient_picked_up, en_route_to_hospital, arrived, out_of_service |
@@ -112,38 +120,89 @@ The row is created in the same transaction as the patient's `users` row at regis
 Only the fields a feature needs are collected; all profile fields stay empty until the
 Stage 4 patient profile and location screens use them.
 
-### hospitals (Stage 3)
-`id uuid PK` · `name` · `registration_number UNIQUE` · `hospital_type` · `address_line` · `city` ·
-`state` · `postal_code` · `phone` · `email` · `location geography(Point) NOT NULL [GIST]` ·
-`has_emergency_service` · `is_24x7` · `operating_hours jsonb` ·
-`verification_status DEFAULT 'pending'` · `is_simulated DEFAULT true` · `external_id` (FHIR, future) ·
-timestamps · `deleted_at`.
+### hospitals (implemented, Stage 3)
 
-### hospital_verifications (Stage 3)
-`id uuid PK` · `hospital_id FK` · `status (pending/approved/rejected)` · `submitted_at` ·
-`reviewed_by FK→users NULL` · `reviewed_at` · `notes` · `documents_ref`.
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `name` | `varchar(200)` | locked after approval |
+| `registration_number` | `varchar(64)` | normalised upper-case, `uq_hospitals_registration_number`; never editable through the API |
+| `hospital_type`, `ownership_type` | enums | locked after approval |
+| `description` | `text` NULL | |
+| `email` | `citext` | private (verification correspondence) |
+| `phone`, `emergency_phone`, `website` | | public once approved |
+| `address_line`, `city` (indexed), `state`, `postal_code`, `country` | | |
+| `location` | `geography(Point, 4326)` NOT NULL | GIST `idx_hospitals_location`; latitude/longitude read back with `ST_Y/ST_X` |
+| `open_24_hours`, `operating_hours`, `emergency_services_available` | | |
+| `verification_status` | enum, indexed, default `pending` | changed only by the verification workflow |
+| `verification_notes`, `rejection_reason` | `text` | shared with the hospital's admins, never public |
+| `submitted_at`, `verified_at`, `verified_by → users` | | |
+| `is_active`, `is_simulated` | boolean | `is_simulated` labels synthetic demo data |
 
-### departments (Stage 3)
-`id uuid PK` · `hospital_id FK` · `code` · `name` · `is_emergency_capable` · `is_active` ·
-timestamps · `deleted_at` · `UNIQUE (hospital_id, code)`.
+CHECKs: `ck_hospitals_rejection_has_reason`, `ck_hospitals_approval_has_timestamp`.
+`users.hospital_id → hospitals.id` (`fk_users_hospital_id_hospitals`) completes the Stage 2
+design: the CHECK `hospital_admin ⇔ hospital_id IS NOT NULL` plus this FK means every
+hospital admin belongs to exactly one existing hospital.
 
-### specialists (Stage 3)
-`id uuid PK` · `hospital_id FK` · `department_id FK` · `full_name` · `specialization_code` ·
-`registration_number` · `duty_status (on_duty/on_call/off_duty)` · `schedule jsonb` ·
-timestamps · `deleted_at` · `INDEX (hospital_id, specialization_code, duty_status)`.
+### hospital_verification_reviews (implemented, append-only)
 
-### resources (Stage 3)
-`id uuid PK` · `hospital_id FK` · `department_id FK NULL` · `resource_type` · `name` ·
-`total` · `occupied` · `reserved` · `out_of_service` ·
-`available GENERATED ALWAYS AS (total - occupied - reserved - out_of_service) STORED` ·
-`last_updated_at` · `last_updated_by FK→users` · `update_source` · `verification_status` ·
-`verified_at` · `verified_by FK→users` · `version int NOT NULL` ·
-`CHECK (all ≥ 0 AND occupied + reserved + out_of_service ≤ total)` ·
-`UNIQUE (hospital_id, resource_type, name)` · `INDEX (resource_type, available)`.
+`id bigint identity` · `hospital_id → hospitals` · `actor_id → users` · `actor_role` ·
+`action` · `previous_status` (NULL for the first submission) · `new_status` ·
+`review_notes` · `rejection_reason` · `created_at`. One row for every step: submission,
+review start, decision, resubmission.
 
-### resource_history (Stage 3, append-only)
-`id bigint PK` · `resource_id FK` · `hospital_id FK` · `changed_by FK→users` · `update_source` ·
-`old jsonb` · `new jsonb` · `reason` · `changed_at` · `INDEX (resource_id, changed_at DESC)`.
+### departments (implemented)
+
+`id uuid` · `hospital_id → hospitals` (indexed) · `name citext` · `description` ·
+`floor_or_location` · `is_active` · `deleted_at` (soft delete) · timestamps.
+`uq_departments_id_hospital_id (id, hospital_id)` is the target of the specialists'
+composite FK; the partial unique index `uq_departments_hospital_id_name … WHERE deleted_at
+IS NULL` allows one live department per name per hospital (case-insensitive).
+
+### specialists (implemented)
+
+`id uuid` · `hospital_id → hospitals` · `department_id` · `full_name` · `specialization` ·
+`qualification` · `experience_years smallint CHECK 0..70` ·
+`consultation_fee numeric(10,2) CHECK ≥ 0` (INR) · `phone` (private) ·
+`availability_status` (on_duty/on_call/off_duty) · `is_active` · `deleted_at` · timestamps.
+`fk_specialists_department_same_hospital (department_id, hospital_id) → departments (id,
+hospital_id)`: the database refuses a department of another hospital. No weekly schedule
+table yet (no appointment booking in scope).
+
+### healthcare_resources (implemented)
+
+| Column | Notes |
+|---|---|
+| `id`, `hospital_id → hospitals` (indexed) | |
+| `resource_type`, `category` (indexed), `tracking_mode` | category and tracking mode derived from the type by the server (catalogue in `app/modules/resources/catalogue.py`) |
+| `resource_name citext`, `description`, `unit` | `uq_healthcare_resources_hospital_type_name` |
+| `total_quantity`, `occupied_quantity`, `reserved_quantity`, `out_of_service_quantity` | `integer`, default 0 |
+| `available_quantity` | `GENERATED ALWAYS AS (total - occupied - reserved - out_of_service) STORED`; clients can never set it |
+| `operational_status` | facilities (`tracking_mode = 'status'`) only |
+| `verification_status` (indexed), `data_source` | |
+| `last_updated_at`, `last_updated_by → users` | drive the freshness status |
+| `last_verified_at`, `verified_by → users` | |
+| `version` | optimistic lock, `CHECK ≥ 1` |
+| `is_active`, `is_simulated`, timestamps | |
+
+CHECKs: every quantity `≥ 0`; `occupied + reserved + out_of_service ≤ total`
+(`ck_healthcare_resources_allocations_within_total`); `ck_..._tracking_mode_fields`
+(count ⇒ no status; status ⇒ status set and all quantities 0).
+
+### healthcare_resource_history (implemented, append-only)
+
+`id bigint identity` · `resource_id`, `hospital_id`, `changed_by → users` · `change_type` ·
+`change_source` · `previous_/new_` total, occupied, reserved, out_of_service, available,
+operational_status · `change_reason NOT NULL` · `resource_version` (after the change) ·
+`created_at`. Indexes `(resource_id, created_at)` and `(hospital_id, created_at)`. Written in
+the same transaction as the change.
+
+### resource_verification_reviews (implemented, append-only)
+
+`id bigint identity` · `resource_id`, `hospital_id` · `actor_id`, `actor_role` · `action`
+(requested / verified / disputed / reset) · `previous_status`, `new_status` · `notes` ·
+`reason` (required for disputes) · snapshot: `resource_version`, `total_quantity`,
+`available_quantity`, `operational_status` · `created_at`.
 
 ### emergency_requests (Stage 4)
 `id uuid PK` · `patient_id FK` · `location geography(Point) [GIST]` · `location_source (gps/manual)` ·
@@ -203,6 +262,8 @@ COMMIT;
 |---|---|---|
 | `0001` | `20261217_0001_enable_postgis.py` | `CREATE EXTENSION IF NOT EXISTS postgis` |
 | `0002` | `20261217_0002_users_and_patients.py` | `citext` extension; enums `user_role`, `patient_sex`, `blood_group`; tables `users`, `patients`; GIST index on `patients.default_location`. Downgrade drops them again (tested up → down → up). |
+
+| `0003` | `20261217_0003_hospitals_and_resources.py` | 13 enum types; `hospitals` (GIST), FK `users.hospital_id → hospitals`, `hospital_verification_reviews`, `departments`, `specialists`, `healthcare_resources` (generated column + CHECKs), `healthcare_resource_history`, `resource_verification_reviews`; append-only trigger. Refuses to run if a user references a missing hospital (no data deleted). Tested up → down → up; `alembic check` clean. |
 
 Session state (refresh-token families, one-time tokens, rate-limit counters) lives in
 Redis, not PostgreSQL. See `docs/architecture.md` §8.4.

@@ -22,6 +22,8 @@ export default defineConfig(({ mode }) => {
     test: {
       environment: 'jsdom',
       setupFiles: ['./src/test/setup.ts'],
+      // Lazy-loaded routes are compiled on first use, which can take a few seconds.
+      testTimeout: 20000,
       css: false,
     },
   }

@@ -4,7 +4,17 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Enum, Integer, String, Uuid, false, true
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Integer,
+    String,
+    false,
+    true,
+)
 from sqlalchemy.dialects.postgresql import CITEXT
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -28,10 +38,13 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     role: Mapped[UserRole] = mapped_column(
         Enum(UserRole, name="user_role", values_callable=enum_values), nullable=False
     )
-    # Hospital this admin manages. The foreign key to hospitals.id is added by the
-    # Stage 3 migration that creates the hospitals table (hospital + first admin are
-    # then created in one transaction). The CHECK below already enforces the rule.
-    hospital_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, index=True)
+    # Hospital this admin manages (Stage 3, migration 0003). The hospital and its
+    # first admin are created in one transaction. ``use_alter``: users and
+    # hospitals reference each other (hospitals.verified_by), so this foreign key
+    # is created after both tables exist.
+    hospital_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("hospitals.id", use_alter=True), index=True
+    )
 
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()

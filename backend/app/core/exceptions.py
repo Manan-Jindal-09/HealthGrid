@@ -71,6 +71,19 @@ class UnauthorizedError(AppError):
         )
 
 
+class ValidationFailedError(AppError):
+    """422 for business validation that needs data from the database, in the same
+    shape as request validation errors."""
+
+    status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
+    code = "validation_error"
+
+    def __init__(self, message: str, *, field: str = "body") -> None:
+        super().__init__(
+            "Request validation failed.", details=[{"field": field, "message": message}]
+        )
+
+
 class RateLimitExceededError(AppError):
     status_code = status.HTTP_429_TOO_MANY_REQUESTS
     code = "too_many_requests"

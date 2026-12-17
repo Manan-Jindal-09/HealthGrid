@@ -53,6 +53,9 @@ Interactive docs (generated from code) when the backend is running:
 | 403 | `csrf_check_failed` | Missing `X-Requested-With` header or foreign `Origin` |
 | 409 | `refresh_conflict` | The refresh token was rotated seconds ago (another tab). Retry once; the browser already holds the new cookie |
 | 409 | `email_already_registered` | Registration with an existing email |
+| 409 | `registration_number_taken` / `resource_version_conflict` / `invalid_status_transition` / `hospital_under_review` / `identity_fields_locked` / `department_name_taken` / `department_has_active_specialists` / `resource_already_exists` / `resource_inactive` / `hospital_not_approved` | Stage 3 state and duplicate rules |
+| 403 | `hospital_rejected` / `hospital_inactive` | The hospital can no longer change data |
+| 400 | `invalid_department` | Specialist department missing, inactive or of another hospital |
 | 400 | `invalid_invitation` / `invalid_reset_token` / `invalid_current_password` | One-time token unusable, or wrong current password |
 
 ## Implemented endpoints
@@ -98,10 +101,7 @@ Health example:
 | PATCH | `/api/users/me` | bearer | — | Update `full_name` and/or `phone` only |
 | GET | `/api/patients/me` | bearer, role `patient` | — | Own patient profile |
 
-**Deferred:** `POST /api/auth/register/hospital`. Hospital administrators can only exist
-together with a hospital record, and placeholder hospitals are not allowed, so hospital
-onboarding (hospital + first administrator in one transaction, status *pending
-verification*) is built with the hospitals module in Stage 3.
+`POST /api/auth/register/hospital` was deferred to Stage 3 and is documented below.
 
 #### `POST /api/auth/register`
 
@@ -201,17 +201,102 @@ valid for 72 hours. `POST /api/auth/invitations/verify` `{ "invitation_token": "
 `{ "invitation_token", "full_name", "phone", "password", "accept_terms" }`. The email and
 role come from the invitation, never from the request.
 
+### Stage 3: hospitals, verification, departments, specialists, resources
+
+Hospital-scoped routes use `/hospitals/me/...` or a record id; the hospital is always taken
+from the signed-in admin's account, never from the URL or body. Another hospital's
+department, specialist or resource answers `404` (ids cannot be probed). Every
+hospital-admin route needs the matching `*:manage_own` permission (only `hospital_admin`
+holds it).
+
+#### Onboarding
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| POST | `/api/auth/register/hospital` | public, 10/h per IP | New hospital (`pending`) + first `hospital_admin` in one transaction. 201 |
+
+Body: `{ "hospital": {name, registration_number, hospital_type, ownership_type, description?,
+email, phone, emergency_phone?, website?, address_line, city, state, postal_code, country?,
+latitude, longitude, open_24_hours?, operating_hours?, emergency_services_available?},
+"admin": {full_name, email, phone?, password, password_confirm}, "accept_terms": true,
+"authorized_representative": true }`. Unknown fields (e.g. `role`, `verification_status`,
+`hospital_id`) are 422. Errors: `409 registration_number_taken`,
+`409 email_already_registered` (an existing account cannot become a hospital admin; use a
+separate work email).
+
+#### Hospital administrators (own hospital)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/hospitals/me` | Full profile incl. private fields, `identity_editable`, `profile_editable`, counts |
+| PATCH | `/api/hospitals/me` | Partial update. 409 `hospital_under_review`, 409 `identity_fields_locked` (name/type/ownership after approval), 403 `hospital_rejected` |
+| POST | `/api/hospitals/me/resubmit` | `changes_requested → pending` (optional `note`) |
+| GET | `/api/hospitals/me/verification` | Status, next step, timeline (staff names hidden) |
+| GET, POST | `/api/hospitals/me/departments` | List (`q`, `include_inactive`) / create (409 `department_name_taken`) |
+| GET, PATCH, DELETE | `/api/departments/{id}` | Read / update or (de)activate / soft delete; 409 `department_has_active_specialists` |
+| GET, POST | `/api/hospitals/me/specialists` | Paginated list (`department_id`, `availability_status`, `q`) / create (400 `invalid_department`) |
+| GET, PATCH, DELETE | `/api/specialists/{id}` | Read / update (department, availability, activity...) / soft delete |
+| GET, POST | `/api/hospitals/me/resources` | List (`category`, `verification_status`, `freshness`) / create |
+| GET | `/api/hospitals/me/resources/summary` | Dashboard summary: per-category totals, freshness and verification counts, resources needing an update, 5 recent changes |
+| GET | `/api/hospitals/me/resources/history` | Paginated history (`resource_id`, `change_type`, `from`, `to` as dates) |
+| GET, PATCH | `/api/resources/{id}` | Read / edit name, description, unit, `is_active` (needs `version` + `change_reason`) |
+| POST | `/api/resources/{id}/update-availability` | Quantities or facility status (needs `version` + `change_reason`) |
+| POST | `/api/resources/{id}/request-verification` | `hospital_reported|disputed → pending_verification` (hospital must be approved) |
+| GET | `/api/resources/{id}/history` | Paginated history of one resource |
+
+Availability update (the ICU example from the specification):
+
+```json
+POST /api/resources/{id}/update-availability
+{ "version": 3, "total_quantity": 20, "occupied_quantity": 15, "reserved_quantity": 2,
+  "out_of_service_quantity": 1, "change_reason": "Shift handover" }
+→ 200 { "...": "...", "available_quantity": 2, "version": 4, "freshness_status": "fresh",
+        "verification_status": "hospital_reported" }
+```
+
+`available_quantity` in a request is a 422. Allocations above the total are a 422. A stale
+`version` is `409 resource_version_conflict` with
+`details: {"current_version", "your_version"}`. Facilities (`tracking_mode: "status"`) send
+`operational_status` instead of quantities.
+
+#### Verification staff (`/api/verification`)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/hospitals?status=…&q=` | Queue, oldest first. Default `status`: pending + under_review (repeatable) |
+| GET | `/hospitals/{id}` | Submitted details, administrator contacts, `allowed_actions` |
+| POST | `/hospitals/{id}/review` | `{"action": "start_review"|"approve"|"reject"|"request_changes", "notes"?, "rejection_reason"?}` |
+| GET | `/hospitals/{id}/history` | Full timeline with reviewer names |
+| GET | `/resources?status=pending_verification` | Resource queue |
+| GET | `/resources/{id}` | Values, review history, `allowed_decisions` |
+| POST | `/resources/{id}/review` | `{"decision": "verify"|"dispute", "version", "notes"?, "reason"?}` |
+
+Transitions: `pending → under_review` (start_review); `under_review → approved | rejected
+(rejection_reason ≥ 10 chars) | changes_requested (notes required)`. Anything else is
+`409 invalid_status_transition`. Resources: `pending_verification → verified`;
+`pending_verification | verified → disputed (reason)`; the reviewed `version` must be current.
+
+#### Public (approved, active hospitals only)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/hospitals` | Paginated search: `q`, `city`, `state`, `hospital_type`, `ownership_type`, `emergency_services`, `sort` |
+| GET | `/api/hospitals/{id}` | Public profile (no registration number, e-mail or notes); 404 if not approved |
+| GET | `/api/hospitals/{id}/departments` | Active departments with specialist counts |
+| GET | `/api/hospitals/{id}/specialists` | Paginated; no phone numbers |
+| GET | `/api/hospitals/{id}/resources` | `total_quantity`, `available_quantity` (null for facilities), `verification_status`, `freshness_status`, timestamps |
+| GET | `/api/resources/catalogue` | Resource types with category, unit and tracking mode |
+| GET | `/api/resources/public/search` | Availability across approved hospitals: `resource_type`, `category`, `city`, `state`, `min_available`, `verified_only`, `exclude_stale` |
+
+`freshness_status`: `fresh` (≤ 30 min), `aging` (≤ 120 min), `stale`, `unknown` (never
+reported); thresholds from `RESOURCE_FRESH_MAX_MINUTES` / `RESOURCE_AGING_MAX_MINUTES`.
+Freshness never implies verification.
+
 ## Planned endpoints
 
 | Module (stage) | Endpoints | Roles |
 |---|---|---|
-| Hospital onboarding (3) | `POST /api/hospitals/register` (hospital + first admin, pending verification) | public |
 | Patients (4) | `PATCH /api/patients/me` (profile fields, default location) | patient |
-| Hospitals (3) | `GET /api/hospitals?lat&lng&radius_km&dept&resource` · `GET, PATCH /api/hospitals/{id}` | public read; owner admin write |
-| Departments (3) | `POST, GET /api/hospitals/{id}/departments` · `PATCH, DELETE /api/hospitals/{id}/departments/{dept_id}` | owner admin |
-| Specialists (3) | `POST, GET /api/hospitals/{id}/specialists` · `PATCH /api/specialists/{id}` | owner admin |
-| Verification (3) | `GET /api/verification/hospitals?status=pending` · `POST /api/verification/hospitals/{id}/decision` · `POST /api/verification/resources/{id}` | verification_staff |
-| Resources (3) | `POST /api/resources` · `GET /api/resources/{hospital_id}` · `PATCH /api/resources/{resource_id}` (requires `version`) · `GET /api/resources/{hospital_id}/history` · `GET /api/resources/{hospital_id}/availability` | owner admin write; authenticated read |
 | Emergencies (4) | `GET /api/emergencies/categories` · `POST /api/emergencies` · `GET /api/emergencies/mine` · `GET /api/emergencies/{id}` · `POST /api/emergencies/{id}/select-hospital` · `POST /api/emergencies/{id}/cancel` | patient (own) |
 | Hospital responses (4/5) | `GET /api/hospitals/{id}/emergency-requests?status=pending` · `POST /api/hospital-responses/{id}/accept` · `POST /api/hospital-responses/{id}/reject` · `POST /api/emergencies/{id}/arrival-confirm` | owner admin |
 | Matching (6) | `POST /api/matching/emergencies/{id}/run` · `GET /api/matching/emergencies/{id}/recommendations` | patient (own) / target hospital |

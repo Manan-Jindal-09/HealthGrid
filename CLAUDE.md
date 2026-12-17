@@ -78,6 +78,20 @@ Read these before any change:
 - Account administration that has no portal (staff accounts, operator invitations,
   activation) goes into `app/cli.py`, not into an admin UI (no admin command center).
 
+## Hospital and resource rules (Stage 3)
+
+- Hospital-admin endpoints act on `user.hospital_id` (`require_own_hospital(permission)`);
+  child records are always filtered by that hospital and other hospitals' ids answer 404.
+- Hospital verification status changes only through `modules/verification` (state machine,
+  `SELECT … FOR UPDATE`, history row). Never add a generic field update that touches it.
+- Resource quantities change only through `resources.service.update_availability`: row lock,
+  `version` check (409), history row in the same transaction. Never accept
+  `available_quantity` from a client (it is a generated column).
+- Freshness (`resources/freshness.py`) and verification status are separate fields; never
+  derive one from the other.
+- Audit tables (`*_history`, `*_reviews`) are append-only (DB trigger); add rows, never edit.
+- New resource types go into the PostgreSQL enum (migration) and `resources/catalogue.py`.
+
 ## Frontend conventions (`frontend/`)
 
 - React 19 + TypeScript (strict) + Vite + Tailwind v4 + React Router + Axios.
@@ -93,8 +107,13 @@ Read these before any change:
   `useFieldErrors`, password rules mirrored in `src/utils/validation.ts`.
 - Tests render the real routes with `renderApp()` from `src/test/utils.tsx` and mock
   `services/auth.service`.
-- Pages: `src/pages/patient/`, `src/pages/hospital/`, operator view in
-  `src/ambulance/OperatorView/`. Shared UI in `src/components/` (`ui/` for primitives).
+- Pages: `src/pages/patient/`, `src/pages/hospital/` (inside `HospitalLayout`),
+  `src/pages/verification/`, operator view in `src/ambulance/OperatorView/`. Shared UI in
+  `src/components/` (`ui/` primitives such as `Modal`, `ConfirmDialog`, `Badge`,
+  `DataStates`, `Pagination`; `hospital/` for portal components). Portal pages are lazy
+  routes (`lazyPage` in `routes.tsx`).
+- Data loading: `useAsyncData(loader, deps)` (loading/error/reload/setData); status badges
+  in `components/hospital/StatusBadges.tsx` (icon + text, never colour alone).
 - Every data view handles loading, error and empty states. Never hard-code a success state.
 - Accessibility: semantic HTML, labelled controls, status not conveyed by colour alone.
 - Checks: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`.

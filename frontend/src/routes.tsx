@@ -1,9 +1,12 @@
+import type { ComponentType } from 'react'
 import { Navigate, type RouteObject } from 'react-router'
 import OperatorViewPage from './ambulance/OperatorView/OperatorViewPage'
 import { GuestOnlyRoute } from './components/auth/GuestOnlyRoute'
 import { ProtectedRoute } from './components/auth/ProtectedRoute'
 import { RoleGuard } from './components/auth/RoleGuard'
+import { FullPageLoader } from './components/ui/FullPageLoader'
 import AppLayout from './layouts/AppLayout'
+import HospitalLayout from './layouts/HospitalLayout'
 import AuthLayout from './layouts/AuthLayout'
 import AccountPage from './pages/account/AccountPage'
 import ForgotPasswordPage from './pages/auth/ForgotPassword'
@@ -14,8 +17,6 @@ import PatientRegisterPage from './pages/auth/PatientRegister'
 import ResetPasswordPage from './pages/auth/ResetPassword'
 import ForbiddenPage from './pages/ForbiddenPage'
 import HomePage from './pages/HomePage'
-import HospitalPortalPage from './pages/hospital/HospitalPortalPage'
-import VerificationPortalPage from './pages/hospital/VerificationPortalPage'
 import NotFoundPage from './pages/NotFoundPage'
 import PatientPortalPage from './pages/patient/PatientPortalPage'
 import RouteErrorPage from './pages/RouteErrorPage'
@@ -26,16 +27,27 @@ import RouteErrorPage from './pages/RouteErrorPage'
  *
  * Guards (UI only; the backend enforces the same rules on every request):
  *   /patient/*          patient
- *   /hospital/verify/*  verification_staff
- *   /hospital/*         hospital_admin
+ *   /hospital/*         hospital_admin (Hospital Portal, Stage 3)
+ *   /verification/*     verification_staff (limited review area, Stage 3)
+ *   /hospital/verify    old Stage 2 address, redirects to /verification
  *   /operator/*         ambulance_operator
  *   /account            any signed-in user
  */
+/**
+ * Code splitting: the Hospital Portal and verification pages are loaded only
+ * when one of their routes is opened, keeping the first download small.
+ */
+function lazyPage(load: () => Promise<{ default: ComponentType }>): RouteObject['lazy'] {
+  return async () => ({ Component: (await load()).default })
+}
+
 export const routes: RouteObject[] = [
   {
     path: '/',
     element: <AppLayout />,
     errorElement: <RouteErrorPage />,
+    // Shown while a lazily loaded page is fetched on the first visit.
+    hydrateFallbackElement: <FullPageLoader label="Loading…" />,
     children: [
       { index: true, element: <HomePage /> },
       {
@@ -50,16 +62,48 @@ export const routes: RouteObject[] = [
             ],
           },
           {
-            path: 'hospital/verify',
+            path: 'hospital/verify/*',
             element: <RoleGuard allow={['verification_staff']} />,
-            children: [{ index: true, element: <VerificationPortalPage /> }],
+            children: [{ path: '*', element: <Navigate to="/verification" replace /> }],
           },
           {
             path: 'hospital',
             element: <RoleGuard allow={['hospital_admin']} />,
             children: [
-              { index: true, element: <Navigate to="dashboard" replace /> },
-              { path: 'dashboard', element: <HospitalPortalPage /> },
+              {
+                element: <HospitalLayout />,
+                children: [
+                  { index: true, element: <Navigate to="dashboard" replace /> },
+                  { path: 'dashboard', lazy: lazyPage(() => import('./pages/hospital/HospitalDashboardPage')) },
+                  { path: 'profile', lazy: lazyPage(() => import('./pages/hospital/HospitalProfilePage')) },
+                  { path: 'departments', lazy: lazyPage(() => import('./pages/hospital/DepartmentsPage')) },
+                  { path: 'specialists', lazy: lazyPage(() => import('./pages/hospital/SpecialistsPage')) },
+                  { path: 'resources', lazy: lazyPage(() => import('./pages/hospital/ResourcesPage')) },
+                  {
+                    path: 'resources/history',
+                    lazy: lazyPage(() => import('./pages/hospital/ResourceHistoryPage')),
+                  },
+                  {
+                    path: 'verification',
+                    lazy: lazyPage(() => import('./pages/hospital/HospitalVerificationPage')),
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            path: 'verification',
+            element: <RoleGuard allow={['verification_staff']} />,
+            children: [
+              { index: true, lazy: lazyPage(() => import('./pages/verification/VerificationQueuePage')) },
+              {
+                path: 'hospitals/:hospitalId',
+                lazy: lazyPage(() => import('./pages/verification/HospitalReviewPage')),
+              },
+              {
+                path: 'resources/:resourceId',
+                lazy: lazyPage(() => import('./pages/verification/ResourceReviewPage')),
+              },
             ],
           },
           {

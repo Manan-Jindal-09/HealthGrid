@@ -104,6 +104,13 @@ class Settings(BaseSettings):
     # ---------- Rate limiting ----------
     rate_limit_enabled: bool = True
 
+    # ---------- Healthcare resources: data freshness ----------
+    # Freshness is about *when* availability was last reported, never about whether
+    # it was verified. <= fresh: "fresh"; <= aging: "aging"; older: "stale";
+    # never reported: "unknown".
+    resource_fresh_max_minutes: int = Field(default=30, ge=1, le=1440)
+    resource_aging_max_minutes: int = Field(default=120, ge=2, le=10080)
+
     @model_validator(mode="after")
     def _forbid_placeholder_secrets_outside_dev(self) -> "Settings":
         if self.environment in ("staging", "production"):
@@ -126,6 +133,14 @@ class Settings(BaseSettings):
                 )
             if not self.rate_limit_enabled:
                 raise ValueError("Rate limiting cannot be disabled outside development/test.")
+        return self
+
+    @model_validator(mode="after")
+    def _freshness_thresholds_in_order(self) -> "Settings":
+        if self.resource_fresh_max_minutes >= self.resource_aging_max_minutes:
+            raise ValueError(
+                "RESOURCE_FRESH_MAX_MINUTES must be smaller than RESOURCE_AGING_MAX_MINUTES."
+            )
         return self
 
     @property

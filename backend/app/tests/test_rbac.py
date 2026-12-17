@@ -1,9 +1,9 @@
 """Role-based access control and ownership checks.
 
-Hospital and ambulance endpoints arrive in Stages 3 and 7. To test the
-authorization *foundation* now, this module builds a small test-only app whose
-routes use the real dependencies (real tokens, real Redis sessions, real
-database users). No product endpoints are faked.
+This module tests the authorization *foundation* with a small test-only app
+whose routes use the real dependencies (real tokens, real Redis sessions, real
+database users and hospitals). The Stage 3 product endpoints are covered by
+test_hospital_security.py and the other Stage 3 test modules.
 """
 
 import uuid
@@ -24,7 +24,7 @@ from app.modules.auth.dependencies import (
     require_permission,
     require_role,
 )
-from app.tests.helpers import LoggedIn, create_user, login, register_patient
+from app.tests.helpers import LoggedIn, create_hospital, create_user, login, register_patient
 
 pytestmark = pytest.mark.integration
 
@@ -76,6 +76,8 @@ def probe(clean_state: None) -> Iterator[TestClient]:
 @pytest.fixture
 def accounts(api: TestClient, db: Session) -> dict[str, LoggedIn]:
     register_patient(api)
+    create_hospital(db, hospital_id=HOSPITAL_A, name="Hospital A")
+    create_hospital(db, hospital_id=HOSPITAL_B, name="Hospital B")
     create_user(
         db, role=UserRole.HOSPITAL_ADMIN, email="admin-a@example.com", hospital_id=HOSPITAL_A
     )

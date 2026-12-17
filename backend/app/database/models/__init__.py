@@ -6,7 +6,57 @@ new tables. Each stage adds its models here.
 """
 
 from app.database.base import Base
+from app.database.models.hospital import (
+    Department,
+    Hospital,
+    HospitalReviewAction,
+    HospitalType,
+    HospitalVerificationReview,
+    HospitalVerificationStatus,
+    OwnershipType,
+    Specialist,
+    SpecialistAvailability,
+)
 from app.database.models.patient import BloodGroup, Patient, PatientSex
+from app.database.models.resource import (
+    HealthcareResource,
+    HealthcareResourceHistory,
+    OperationalStatus,
+    ResourceCategory,
+    ResourceChangeType,
+    ResourceDataSource,
+    ResourceType,
+    ResourceVerificationAction,
+    ResourceVerificationReview,
+    ResourceVerificationStatus,
+    TrackingMode,
+)
 from app.database.models.user import User
 
-__all__ = ["Base", "BloodGroup", "Patient", "PatientSex", "User"]
+__all__ = [
+    "Base",
+    "BloodGroup",
+    "Department",
+    "HealthcareResource",
+    "HealthcareResourceHistory",
+    "Hospital",
+    "HospitalReviewAction",
+    "HospitalType",
+    "HospitalVerificationReview",
+    "HospitalVerificationStatus",
+    "OperationalStatus",
+    "OwnershipType",
+    "Patient",
+    "PatientSex",
+    "ResourceCategory",
+    "ResourceChangeType",
+    "ResourceDataSource",
+    "ResourceType",
+    "ResourceVerificationAction",
+    "ResourceVerificationReview",
+    "ResourceVerificationStatus",
+    "Specialist",
+    "SpecialistAvailability",
+    "TrackingMode",
+    "User",
+]

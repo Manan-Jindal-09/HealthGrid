@@ -2,14 +2,22 @@
 
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
+from geoalchemy2.elements import WKTElement
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.permissions import UserRole
 from app.core.security import hash_password
-from app.database.models import User
+from app.database.models import (
+    Hospital,
+    HospitalType,
+    HospitalVerificationStatus,
+    OwnershipType,
+    User,
+)
 
 CSRF_HEADERS = {"X-Requested-With": "XMLHttpRequest"}
 DEFAULT_PASSWORD = "Correct-Horse-42-Battery"
@@ -71,8 +79,8 @@ def create_user(
 ) -> User:
     """Insert a user directly (privileged roles have no public sign-up).
 
-    Test-only: hospital admins get a random hospital UUID. The hospitals table
-    (and its foreign key) arrive in Stage 3; no hospital rows are created here.
+    Hospital admins need ``hospital_id`` of an existing hospital (see
+    ``create_hospital``); the foreign key and CHECK constraint enforce it.
     """
     user = User(
         email=email,
@@ -97,3 +105,152 @@ def use_refresh_cookie(api: TestClient, value: str | None) -> None:
     api.cookies.clear()
     if value is not None:
         api.cookies.set(get_settings().refresh_cookie_name, value)
+
+
+# ---------------------------------------------------------------------------
+# Stage 3: hospitals
+# ---------------------------------------------------------------------------
+
+
+def hospital_payload(
+    *,
+    registration_number: str = "MH-PUNE-2026-0001",
+    hospital_email: str = "contact@sunrise.example",
+    admin_email: str = "admin@sunrise.example",
+    name: str = "Sunrise Multispecialty Hospital",
+    **hospital_overrides: object,
+) -> dict:
+    """A valid POST /api/auth/register/hospital body (synthetic data)."""
+    return {
+        "hospital": {
+            "name": name,
+            "registration_number": registration_number,
+            "hospital_type": "multispecialty_hospital",
+            "ownership_type": "private",
+            "description": "Synthetic test hospital.",
+            "email": hospital_email,
+            "phone": "+91 20 4000 1000",
+            "emergency_phone": "+91 20 4000 1111",
+            "website": "https://sunrise.example",
+            "address_line": "12 Example Road, Shivajinagar",
+            "city": "Pune",
+            "state": "Maharashtra",
+            "postal_code": "411005",
+            "latitude": 18.5308,
+            "longitude": 73.8475,
+            "open_24_hours": True,
+            "emergency_services_available": True,
+            **hospital_overrides,
+        },
+        "admin": {
+            "full_name": "Asha Kulkarni",
+            "email": admin_email,
+            "phone": "+91 98765 43210",
+            "password": DEFAULT_PASSWORD,
+            "password_confirm": DEFAULT_PASSWORD,
+        },
+        "accept_terms": True,
+        "authorized_representative": True,
+    }
+
+
+def register_hospital(api: TestClient, **overrides: object) -> dict:
+    response = api.post("/api/auth/register/hospital", json=hospital_payload(**overrides))
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def create_hospital(
+    db: Session,
+    *,
+    hospital_id: uuid.UUID | None = None,
+    name: str = "Test Hospital",
+    registration_number: str | None = None,
+    status: HospitalVerificationStatus = HospitalVerificationStatus.APPROVED,
+    city: str = "Pune",
+) -> Hospital:
+    """Insert a hospital directly (approved by default), for tests that need one."""
+    hospital_id = hospital_id or uuid.uuid4()
+    approved = status is HospitalVerificationStatus.APPROVED
+    hospital = Hospital(
+        id=hospital_id,
+        name=name,
+        registration_number=registration_number or f"TEST-{hospital_id.hex[:12].upper()}",
+        hospital_type=HospitalType.GENERAL,
+        ownership_type=OwnershipType.GOVERNMENT,
+        email=f"contact-{hospital_id.hex[:8]}@hospital.example",
+        phone="+91 20 1234 5678",
+        address_line="1 Test Street",
+        city=city,
+        state="Maharashtra",
+        postal_code="411001",
+        location=WKTElement("POINT(73.85 18.52)", srid=4326),
+        verification_status=status,
+        verified_at=datetime.now(UTC) if approved else None,
+        rejection_reason="Test rejection reason"
+        if status is HospitalVerificationStatus.REJECTED
+        else None,
+    )
+    db.add(hospital)
+    db.commit()
+    return hospital
+
+
+def set_hospital_status(
+    db: Session, hospital_id: uuid.UUID, status: HospitalVerificationStatus
+) -> None:
+    hospital = db.get(Hospital, hospital_id)
+    assert hospital is not None
+    hospital.verification_status = status
+    if status is HospitalVerificationStatus.APPROVED:
+        hospital.verified_at = datetime.now(UTC)
+    if status is HospitalVerificationStatus.REJECTED:
+        hospital.rejection_reason = "Rejected in test setup"
+    db.commit()
+
+
+@dataclass
+class HospitalAdminSession:
+    hospital_id: uuid.UUID
+    admin: LoggedIn
+
+
+def hospital_with_admin(
+    db: Session,
+    api: TestClient,
+    *,
+    email: str = "admin@hospital.example",
+    status: HospitalVerificationStatus = HospitalVerificationStatus.APPROVED,
+    name: str = "Test Hospital",
+) -> HospitalAdminSession:
+    """An (approved) hospital plus a signed-in administrator of it."""
+    hospital = create_hospital(db, status=status, name=name)
+    create_user(db, role=UserRole.HOSPITAL_ADMIN, email=email, hospital_id=hospital.id)
+    return HospitalAdminSession(hospital_id=hospital.id, admin=login(api, email))
+
+
+def staff_session(db: Session, api: TestClient, email: str = "staff@example.com") -> LoggedIn:
+    create_user(db, role=UserRole.VERIFICATION_STAFF, email=email)
+    return login(api, email)
+
+
+def icu_payload(**overrides: object) -> dict:
+    """The ICU example from the specification: 20 total, 15 occupied, 2 reserved,
+    1 out of service -> 2 available."""
+    return {
+        "resource_type": "icu_bed",
+        "total_quantity": 20,
+        "occupied_quantity": 15,
+        "reserved_quantity": 2,
+        "out_of_service_quantity": 1,
+        "change_reason": "Initial ICU capacity",
+        **overrides,
+    }
+
+
+def create_resource(api: TestClient, who: LoggedIn, **overrides: object) -> dict:
+    response = api.post(
+        "/api/hospitals/me/resources", json=icu_payload(**overrides), headers=who.headers
+    )
+    assert response.status_code == 201, response.text
+    return response.json()

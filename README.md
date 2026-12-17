@@ -7,9 +7,9 @@ Hospitals publish live healthcare resource availability (beds, ICU, ventilators,
 specialists). Patients discover suitable nearby hospitals during emergencies. Ambulance
 crews coordinate pickups and hospital arrivals with live GPS tracking.
 
-> **Status:** Stage 2 (Authentication and User Management) complete: registration, sign-in,
-> secure sessions, role-based access and account management work end to end. Portal
-> features are placeholders until their stages are built. All hospital, patient and
+> **Status:** Stage 3 (Hospital Portal) complete: hospital onboarding, verification by
+> staff, departments, specialists and healthcare resources with history, freshness and
+> verification labels. Patient, operator and real-time features arrive in later stages. All hospital, patient and
 > ambulance data will be **synthetic** and clearly labelled. HealthGrid has no real hospital
 > integrations and is not a medical device or a diagnostic system.
 
@@ -25,8 +25,8 @@ crews coordinate pickups and hospital arrivals with live GPS tracking.
 | Feature | Stage |
 |---|---|
 | ✅ JWT access tokens, rotating HttpOnly refresh cookies with reuse detection, role-based access (patient, hospital admin, ambulance operator, verification staff), profile and password management, password-reset workflow | 2 |
-| Hospital registration, verification, departments, specialists | 3 |
-| Resource management (beds, ICU, ventilators, oxygen, diagnostics) with history, freshness and verification | 3 |
+| ✅ Hospital registration, verification workflow, departments, specialists | 3 |
+| ✅ Resource management (beds, ICU, ventilators, oxygen, diagnostics, facilities) with history, freshness and verification, concurrency-safe updates | 3 |
 | Patient profile, location, emergency requests, hospital discovery map, comparison | 4 |
 | WebSocket real-time sync, audit logging | 5 |
 | Intelligent hospital matching: hard filters, scoring, ranking, explanations, re-evaluation | 6 |
@@ -179,7 +179,7 @@ Only patients can sign up publicly. The other roles are created in controlled wa
 | Patient | Open http://localhost:5173/register |
 | Ambulance operator | `.\venv\Scripts\python.exe -m app.cli invite-operator --email crew@example.com`, then open the printed link (single use, 72 hours) |
 | Verification staff | `.\venv\Scripts\python.exe -m app.cli create-verification-staff --email staff@example.com --full-name "Staff Name"` (prompts for the password) |
-| Hospital admin | Stage 3: created together with the hospital during hospital onboarding |
+| Hospital admin | Open http://localhost:5173/register/hospital: registers the hospital (pending) and its first admin together |
 
 Deactivate or reactivate an account (signs it out everywhere when deactivating):
 
@@ -195,6 +195,21 @@ again. "Forgot password?" works in development without email: the reset link is 
 screen and clearly labelled (`PASSWORD_RESET_DEV_EXPOSE_TOKEN=true`, development only).
 
 Use synthetic data only, for example `@example.com` addresses.
+
+### Hospital Portal and verification (Stage 3)
+
+1. Register a hospital at http://localhost:5173/register/hospital (synthetic data). You are
+   signed in as its administrator and land on `/hospital/dashboard` ("Pending verification").
+2. Add departments (`/hospital/departments`), specialists (`/hospital/specialists`) and
+   resources (`/hospital/resources`): e.g. ICU beds 20 total, 15 occupied, 2 reserved,
+   1 out of service → 2 available (calculated). Use **Update** to report new values; every
+   change asks for a reason and appears in `/hospital/resources/history`.
+3. Create a verification staff account with the CLI (above), sign in: you land on
+   `/verification`. Open the hospital → **Start review** → **Approve** (or request changes /
+   reject with a reason).
+4. Back as the hospital admin: the hospital is approved and public
+   (`GET /api/hospitals/{id}`); **Request verification** on a resource; staff verify or
+   dispute it under the **Resources** tab.
 
 ### Tests and checks
 
@@ -270,7 +285,7 @@ first, or set `BACKEND_PORT=8001`.
 
 1. ✅ Project foundation
 2. ✅ Authentication and user management
-3. Hospital portal (profile, departments, specialists, resources, verification)
+3. ✅ Hospital portal (profile, departments, specialists, resources, verification)
 4. Patient portal (profile, location, emergency requests, discovery)
 5. Real-time infrastructure (WebSockets, freshness, audit logging)
 6. Intelligent hospital matching

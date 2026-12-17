@@ -1,10 +1,17 @@
 import { screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as authService from '../../services/auth.service'
+import * as hospitalsService from '../../services/hospitals.service'
+import * as resourcesService from '../../services/resources.service'
+import * as verificationService from '../../services/verification.service'
+import { makeHospital, makeSummary, page } from '../../test/fixtures'
 import { makeUser, NO_SESSION, renderApp, tokenFor } from '../../test/utils'
 import type { UserRole } from '../../types/auth'
 
 vi.mock('../../services/auth.service')
+vi.mock('../../services/hospitals.service')
+vi.mock('../../services/resources.service')
+vi.mock('../../services/verification.service')
 
 function signedInAs(role: UserRole) {
   const user = makeUser(role)
@@ -37,9 +44,7 @@ describe('route guards', () => {
 
   it.each<[UserRole, string, string]>([
     ['patient', '/patient/dashboard', 'Patient Portal'],
-    ['hospital_admin', '/hospital/dashboard', 'Hospital Portal'],
     ['ambulance_operator', '/operator/dashboard', 'Ambulance Operator'],
-    ['verification_staff', '/hospital/verify', 'Verification'],
   ])('%s can open %s', async (role, path, heading) => {
     const user = signedInAs(role)
     renderApp(path)
@@ -47,12 +52,36 @@ describe('route guards', () => {
     expect(screen.getByText(new RegExp(`signed in as ${user.full_name}`, 'i'))).toBeInTheDocument()
   })
 
+  it('hospital_admin can open the Hospital Portal', async () => {
+    signedInAs('hospital_admin')
+    vi.mocked(hospitalsService.getMyHospital).mockResolvedValue(makeHospital())
+    vi.mocked(resourcesService.getResourceSummary).mockResolvedValue(makeSummary())
+    const { router } = renderApp('/hospital')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sunrise Hospital' })).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/hospital/dashboard')
+    expect(screen.getByRole('navigation', { name: 'Hospital Portal' })).toBeInTheDocument()
+  })
+
+  it.each(['/verification', '/hospital/verify'])(
+    'verification_staff can open the verification area at %s',
+    async (path) => {
+      signedInAs('verification_staff')
+      vi.mocked(verificationService.listHospitalQueue).mockResolvedValue(page([]))
+      const { router } = renderApp(path)
+      expect(await screen.findByRole('heading', { level: 1, name: 'Verification' })).toBeInTheDocument()
+      expect(router.state.location.pathname).toBe('/verification')
+    },
+  )
+
   it.each<[UserRole, string]>([
     ['patient', '/hospital/dashboard'],
     ['patient', '/operator/dashboard'],
     ['hospital_admin', '/patient/dashboard'],
     ['hospital_admin', '/hospital/verify'],
+    ['hospital_admin', '/verification'],
+    ['patient', '/verification'],
     ['ambulance_operator', '/hospital/dashboard'],
+    ['verification_staff', '/hospital/resources'],
     ['verification_staff', '/hospital/dashboard'],
     ['verification_staff', '/patient/dashboard'],
   ])('%s is refused at %s', async (role, path) => {

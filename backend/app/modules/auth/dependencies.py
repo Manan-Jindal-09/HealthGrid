@@ -115,6 +115,29 @@ def require_permission(permission: Permission) -> Callable[[User], User]:
     return dependency
 
 
+def require_own_hospital(permission: Permission) -> Callable[[User], User]:
+    """Dependency factory for ``/hospitals/me/...`` style endpoints.
+
+    1. Permission: the role must hold ``permission`` (only hospital admins do).
+    2. Ownership: the hospital is always ``user.hospital_id`` from the database,
+       never a value sent by the client. Child records (departments, specialists,
+       resources) are additionally filtered by this hospital id in the services.
+    """
+
+    def dependency(user: CurrentUser) -> User:
+        if not has_permission(user.role, permission):
+            raise PermissionDeniedError(
+                "You do not have permission to perform this action.", code="permission_denied"
+            )
+        if user.role is not UserRole.HOSPITAL_ADMIN or user.hospital_id is None:
+            raise PermissionDeniedError(
+                "Only the hospital's administrators can manage it.", code="not_hospital_owner"
+            )
+        return user
+
+    return dependency
+
+
 def require_hospital_ownership(hospital_id: uuid.UUID, user: CurrentUser) -> User:
     """For routes with a ``{hospital_id}`` path parameter: only that hospital's admin passes.
 

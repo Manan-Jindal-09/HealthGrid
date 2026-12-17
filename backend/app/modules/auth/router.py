@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.responses import JSONResponse
 
 from app.core.exceptions import UnauthorizedError, build_error_response
+from app.core.openapi import errors
 from app.core.permissions import permissions_for
 from app.core.rate_limit import client_ip
 from app.database.connection import DbSession
@@ -36,6 +37,8 @@ from app.modules.auth.security import (
     require_csrf_header,
     set_refresh_cookie,
 )
+from app.modules.hospitals import service as hospitals_service
+from app.modules.hospitals.schemas import HospitalRegisterRequest, HospitalRegistrationResponse
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -91,6 +94,31 @@ def register_operator(data: OperatorRegisterRequest, request: Request, db: DbSes
     platform staff. E-mail and role come from the invitation."""
     user = service.register_operator(db, data, client_ip=client_ip(request))
     return UserPublic.model_validate(user)
+
+
+@router.post(
+    "/register/hospital",
+    response_model=HospitalRegistrationResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Register a hospital and its first administrator",
+    responses=errors(409, 422, 429),
+)
+def register_hospital(
+    data: HospitalRegisterRequest, request: Request, db: DbSession
+) -> HospitalRegistrationResponse:
+    """Creates a NEW hospital (status ``pending``, never auto-approved) and its first
+    ``hospital_admin`` account in ONE transaction: both are saved or neither is.
+    The role and the hospital link are set by the server. A registration number can
+    be registered only once (409 ``registration_number_taken``), so nobody can claim
+    an existing hospital. The administrator signs in afterwards and can follow the
+    verification status in the Hospital Portal."""
+    hospital, admin = hospitals_service.register_hospital(db, data, client_ip=client_ip(request))
+    return HospitalRegistrationResponse(
+        message="Hospital registered. It is pending verification by HealthGrid staff; "
+        "sign in to follow its status.",
+        hospital=hospitals_service.private_view(db, hospital),
+        admin=UserPublic.model_validate(admin),
+    )
 
 
 @router.post("/login", response_model=TokenResponse, summary="Sign in")

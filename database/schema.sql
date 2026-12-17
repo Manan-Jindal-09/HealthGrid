@@ -68,5 +68,261 @@ CREATE INDEX idx_patients_default_location ON patients USING gist (default_locat
 
 UPDATE alembic_version SET version_num='0002' WHERE alembic_version.version_num = '0001';
 
+-- Running upgrade 0002 -> 0003
+
+CREATE TYPE hospital_type AS ENUM ('general_hospital', 'multispecialty_hospital', 'super_specialty_hospital', 'clinic', 'medical_college_hospital', 'government_hospital', 'other');
+
+CREATE TYPE hospital_ownership AS ENUM ('government', 'private', 'trust', 'other');
+
+CREATE TYPE hospital_verification_status AS ENUM ('pending', 'under_review', 'approved', 'rejected', 'changes_requested');
+
+CREATE TYPE hospital_review_action AS ENUM ('submitted', 'review_started', 'approved', 'rejected', 'changes_requested', 'resubmitted');
+
+CREATE TYPE specialist_availability AS ENUM ('on_duty', 'on_call', 'off_duty');
+
+CREATE TYPE resource_type AS ENUM ('general_bed', 'isolation_bed', 'icu_bed', 'nicu_bed', 'ventilator', 'oxygen_bed', 'oxygen_cylinder', 'oxygen_concentrator', 'ct_scanner', 'mri_scanner', 'x_ray', 'ultrasound', 'emergency_department', 'trauma_care', 'cath_lab', 'blood_bank', 'ambulance_service', 'other_equipment');
+
+CREATE TYPE resource_category AS ENUM ('general_beds', 'icu_beds', 'ventilators', 'oxygen_support', 'diagnostic_equipment', 'emergency_facilities', 'other');
+
+CREATE TYPE resource_tracking_mode AS ENUM ('count', 'status');
+
+CREATE TYPE resource_operational_status AS ENUM ('operational', 'limited', 'unavailable');
+
+CREATE TYPE resource_verification_status AS ENUM ('hospital_reported', 'pending_verification', 'verified', 'disputed');
+
+CREATE TYPE resource_data_source AS ENUM ('hospital_admin', 'verification_staff', 'external_integration');
+
+CREATE TYPE resource_change_type AS ENUM ('created', 'availability_updated', 'details_updated', 'deactivated', 'reactivated');
+
+CREATE TYPE resource_verification_action AS ENUM ('requested', 'verified', 'disputed', 'reset');
+
+CREATE TABLE hospitals (
+    id UUID DEFAULT gen_random_uuid() NOT NULL, 
+    name VARCHAR(200) NOT NULL, 
+    registration_number VARCHAR(64) NOT NULL, 
+    hospital_type hospital_type NOT NULL, 
+    ownership_type hospital_ownership NOT NULL, 
+    description TEXT, 
+    email CITEXT NOT NULL, 
+    phone VARCHAR(32) NOT NULL, 
+    emergency_phone VARCHAR(32), 
+    website VARCHAR(255), 
+    address_line VARCHAR(255) NOT NULL, 
+    city VARCHAR(100) NOT NULL, 
+    state VARCHAR(100) NOT NULL, 
+    postal_code VARCHAR(16) NOT NULL, 
+    country VARCHAR(100) DEFAULT 'India' NOT NULL, 
+    location geography(POINT,4326) NOT NULL, 
+    open_24_hours BOOLEAN DEFAULT true NOT NULL, 
+    operating_hours VARCHAR(255), 
+    emergency_services_available BOOLEAN DEFAULT false NOT NULL, 
+    verification_status hospital_verification_status DEFAULT 'pending' NOT NULL, 
+    verification_notes TEXT, 
+    rejection_reason TEXT, 
+    submitted_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    verified_at TIMESTAMP WITH TIME ZONE, 
+    verified_by UUID, 
+    is_active BOOLEAN DEFAULT true NOT NULL, 
+    is_simulated BOOLEAN DEFAULT false NOT NULL, 
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    CONSTRAINT pk_hospitals PRIMARY KEY (id), 
+    CONSTRAINT ck_hospitals_approval_has_timestamp CHECK (verification_status <> 'approved' OR verified_at IS NOT NULL), 
+    CONSTRAINT ck_hospitals_rejection_has_reason CHECK (verification_status <> 'rejected' OR rejection_reason IS NOT NULL), 
+    CONSTRAINT fk_hospitals_verified_by_users FOREIGN KEY(verified_by) REFERENCES users (id), 
+    CONSTRAINT uq_hospitals_registration_number UNIQUE (registration_number)
+);
+
+CREATE INDEX idx_hospitals_location ON hospitals USING gist (location);
+
+CREATE INDEX ix_hospitals_city ON hospitals (city);
+
+CREATE INDEX ix_hospitals_verification_status ON hospitals (verification_status);
+
+ALTER TABLE users ADD CONSTRAINT fk_users_hospital_id_hospitals FOREIGN KEY(hospital_id) REFERENCES hospitals (id);
+
+CREATE TABLE hospital_verification_reviews (
+    id BIGINT GENERATED ALWAYS AS IDENTITY, 
+    hospital_id UUID NOT NULL, 
+    actor_id UUID NOT NULL, 
+    actor_role user_role NOT NULL, 
+    action hospital_review_action NOT NULL, 
+    previous_status hospital_verification_status, 
+    new_status hospital_verification_status NOT NULL, 
+    review_notes TEXT, 
+    rejection_reason TEXT, 
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    CONSTRAINT pk_hospital_verification_reviews PRIMARY KEY (id), 
+    CONSTRAINT fk_hospital_verification_reviews_actor_id_users FOREIGN KEY(actor_id) REFERENCES users (id), 
+    CONSTRAINT fk_hospital_verification_reviews_hospital_id_hospitals FOREIGN KEY(hospital_id) REFERENCES hospitals (id)
+);
+
+CREATE INDEX ix_hospital_verification_reviews_hospital_id ON hospital_verification_reviews (hospital_id);
+
+CREATE TABLE departments (
+    id UUID DEFAULT gen_random_uuid() NOT NULL, 
+    hospital_id UUID NOT NULL, 
+    name CITEXT NOT NULL, 
+    description TEXT, 
+    floor_or_location VARCHAR(120), 
+    is_active BOOLEAN DEFAULT true NOT NULL, 
+    deleted_at TIMESTAMP WITH TIME ZONE, 
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    CONSTRAINT pk_departments PRIMARY KEY (id), 
+    CONSTRAINT fk_departments_hospital_id_hospitals FOREIGN KEY(hospital_id) REFERENCES hospitals (id), 
+    CONSTRAINT uq_departments_id_hospital_id UNIQUE (id, hospital_id)
+);
+
+CREATE INDEX ix_departments_hospital_id ON departments (hospital_id);
+
+CREATE UNIQUE INDEX uq_departments_hospital_id_name ON departments (hospital_id, name) WHERE deleted_at IS NULL;
+
+CREATE TABLE specialists (
+    id UUID DEFAULT gen_random_uuid() NOT NULL, 
+    hospital_id UUID NOT NULL, 
+    department_id UUID NOT NULL, 
+    full_name VARCHAR(120) NOT NULL, 
+    specialization VARCHAR(120) NOT NULL, 
+    qualification VARCHAR(200) NOT NULL, 
+    experience_years SMALLINT NOT NULL, 
+    consultation_fee NUMERIC(10, 2), 
+    phone VARCHAR(32), 
+    availability_status specialist_availability DEFAULT 'off_duty' NOT NULL, 
+    is_active BOOLEAN DEFAULT true NOT NULL, 
+    deleted_at TIMESTAMP WITH TIME ZONE, 
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    CONSTRAINT pk_specialists PRIMARY KEY (id), 
+    CONSTRAINT ck_specialists_consultation_fee_non_negative CHECK (consultation_fee >= 0), 
+    CONSTRAINT ck_specialists_experience_years_range CHECK (experience_years BETWEEN 0 AND 70), 
+    CONSTRAINT fk_specialists_department_same_hospital FOREIGN KEY(department_id, hospital_id) REFERENCES departments (id, hospital_id), 
+    CONSTRAINT fk_specialists_hospital_id_hospitals FOREIGN KEY(hospital_id) REFERENCES hospitals (id)
+);
+
+CREATE INDEX ix_specialists_department_id ON specialists (department_id);
+
+CREATE INDEX ix_specialists_hospital_id ON specialists (hospital_id);
+
+CREATE TABLE healthcare_resources (
+    id UUID DEFAULT gen_random_uuid() NOT NULL, 
+    hospital_id UUID NOT NULL, 
+    resource_type resource_type NOT NULL, 
+    category resource_category NOT NULL, 
+    tracking_mode resource_tracking_mode NOT NULL, 
+    resource_name CITEXT NOT NULL, 
+    description TEXT, 
+    unit VARCHAR(32) NOT NULL, 
+    total_quantity INTEGER DEFAULT '0' NOT NULL, 
+    occupied_quantity INTEGER DEFAULT '0' NOT NULL, 
+    reserved_quantity INTEGER DEFAULT '0' NOT NULL, 
+    out_of_service_quantity INTEGER DEFAULT '0' NOT NULL, 
+    available_quantity INTEGER GENERATED ALWAYS AS (total_quantity - occupied_quantity - reserved_quantity - out_of_service_quantity) STORED NOT NULL, 
+    operational_status resource_operational_status, 
+    verification_status resource_verification_status DEFAULT 'hospital_reported' NOT NULL, 
+    data_source resource_data_source DEFAULT 'hospital_admin' NOT NULL, 
+    last_updated_at TIMESTAMP WITH TIME ZONE, 
+    last_updated_by UUID, 
+    last_verified_at TIMESTAMP WITH TIME ZONE, 
+    verified_by UUID, 
+    version INTEGER DEFAULT '1' NOT NULL, 
+    is_active BOOLEAN DEFAULT true NOT NULL, 
+    is_simulated BOOLEAN DEFAULT false NOT NULL, 
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    CONSTRAINT pk_healthcare_resources PRIMARY KEY (id), 
+    CONSTRAINT ck_healthcare_resources_tracking_mode_fields CHECK ((tracking_mode = 'count' AND operational_status IS NULL) OR (tracking_mode = 'status' AND operational_status IS NOT NULL AND total_quantity = 0 AND occupied_quantity = 0 AND reserved_quantity = 0 AND out_of_service_quantity = 0)), 
+    CONSTRAINT ck_healthcare_resources_allocations_within_total CHECK (occupied_quantity + reserved_quantity + out_of_service_quantity <= total_quantity), 
+    CONSTRAINT ck_healthcare_resources_occupied_non_negative CHECK (occupied_quantity >= 0), 
+    CONSTRAINT ck_healthcare_resources_out_of_service_non_negative CHECK (out_of_service_quantity >= 0), 
+    CONSTRAINT ck_healthcare_resources_reserved_non_negative CHECK (reserved_quantity >= 0), 
+    CONSTRAINT ck_healthcare_resources_total_non_negative CHECK (total_quantity >= 0), 
+    CONSTRAINT ck_healthcare_resources_version_positive CHECK (version >= 1), 
+    CONSTRAINT fk_healthcare_resources_hospital_id_hospitals FOREIGN KEY(hospital_id) REFERENCES hospitals (id), 
+    CONSTRAINT fk_healthcare_resources_last_updated_by_users FOREIGN KEY(last_updated_by) REFERENCES users (id), 
+    CONSTRAINT fk_healthcare_resources_verified_by_users FOREIGN KEY(verified_by) REFERENCES users (id), 
+    CONSTRAINT uq_healthcare_resources_hospital_type_name UNIQUE (hospital_id, resource_type, resource_name)
+);
+
+CREATE INDEX ix_healthcare_resources_category ON healthcare_resources (category);
+
+CREATE INDEX ix_healthcare_resources_hospital_id ON healthcare_resources (hospital_id);
+
+CREATE INDEX ix_healthcare_resources_verification_status ON healthcare_resources (verification_status);
+
+CREATE TABLE healthcare_resource_history (
+    id BIGINT GENERATED ALWAYS AS IDENTITY, 
+    resource_id UUID NOT NULL, 
+    hospital_id UUID NOT NULL, 
+    changed_by UUID, 
+    change_type resource_change_type NOT NULL, 
+    change_source resource_data_source NOT NULL, 
+    previous_total INTEGER, 
+    new_total INTEGER NOT NULL, 
+    previous_occupied INTEGER, 
+    new_occupied INTEGER NOT NULL, 
+    previous_reserved INTEGER, 
+    new_reserved INTEGER NOT NULL, 
+    previous_out_of_service INTEGER, 
+    new_out_of_service INTEGER NOT NULL, 
+    previous_available INTEGER, 
+    new_available INTEGER NOT NULL, 
+    previous_operational_status resource_operational_status, 
+    new_operational_status resource_operational_status, 
+    change_reason TEXT NOT NULL, 
+    resource_version INTEGER NOT NULL, 
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    CONSTRAINT pk_healthcare_resource_history PRIMARY KEY (id), 
+    CONSTRAINT fk_healthcare_resource_history_changed_by_users FOREIGN KEY(changed_by) REFERENCES users (id), 
+    CONSTRAINT fk_healthcare_resource_history_hospital_id_hospitals FOREIGN KEY(hospital_id) REFERENCES hospitals (id), 
+    CONSTRAINT fk_healthcare_resource_history_resource_id_healthcare_resources FOREIGN KEY(resource_id) REFERENCES healthcare_resources (id)
+);
+
+CREATE INDEX ix_healthcare_resource_history_hospital_created ON healthcare_resource_history (hospital_id, created_at);
+
+CREATE INDEX ix_healthcare_resource_history_resource_created ON healthcare_resource_history (resource_id, created_at);
+
+CREATE TABLE resource_verification_reviews (
+    id BIGINT GENERATED ALWAYS AS IDENTITY, 
+    resource_id UUID NOT NULL, 
+    hospital_id UUID NOT NULL, 
+    actor_id UUID NOT NULL, 
+    actor_role user_role NOT NULL, 
+    action resource_verification_action NOT NULL, 
+    previous_status resource_verification_status NOT NULL, 
+    new_status resource_verification_status NOT NULL, 
+    notes TEXT, 
+    reason TEXT, 
+    resource_version INTEGER NOT NULL, 
+    total_quantity INTEGER NOT NULL, 
+    available_quantity INTEGER NOT NULL, 
+    operational_status resource_operational_status, 
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    CONSTRAINT pk_resource_verification_reviews PRIMARY KEY (id), 
+    CONSTRAINT fk_resource_verification_reviews_actor_id_users FOREIGN KEY(actor_id) REFERENCES users (id), 
+    CONSTRAINT fk_resource_verification_reviews_hospital_id_hospitals FOREIGN KEY(hospital_id) REFERENCES hospitals (id), 
+    CONSTRAINT fk_resource_verification_reviews_resource_id_healthcare_7dc3 FOREIGN KEY(resource_id) REFERENCES healthcare_resources (id)
+);
+
+CREATE INDEX ix_resource_verification_reviews_hospital_id ON resource_verification_reviews (hospital_id);
+
+CREATE INDEX ix_resource_verification_reviews_resource_id ON resource_verification_reviews (resource_id);
+
+CREATE FUNCTION reject_audit_modification() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+            RAISE EXCEPTION 'Rows in % are append-only and cannot be changed or deleted.',
+                TG_TABLE_NAME USING ERRCODE = 'insufficient_privilege';
+        END;
+        $$;
+
+CREATE TRIGGER trg_hospital_verification_reviews_append_only BEFORE UPDATE OR DELETE ON hospital_verification_reviews FOR EACH ROW EXECUTE FUNCTION reject_audit_modification();
+
+CREATE TRIGGER trg_healthcare_resource_history_append_only BEFORE UPDATE OR DELETE ON healthcare_resource_history FOR EACH ROW EXECUTE FUNCTION reject_audit_modification();
+
+CREATE TRIGGER trg_resource_verification_reviews_append_only BEFORE UPDATE OR DELETE ON resource_verification_reviews FOR EACH ROW EXECUTE FUNCTION reject_audit_modification();
+
+UPDATE alembic_version SET version_num='0003' WHERE alembic_version.version_num = '0002';
+
 COMMIT;
 

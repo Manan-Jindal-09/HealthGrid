@@ -504,3 +504,22 @@ changing its scope. Details live in `docs/architecture.md` and `docs/api_documen
   limited verification area (`/hospital/verify`), not an admin portal.
 - **Password reset:** no email service is configured yet. In development the reset link is
   shown on screen and labelled "no email was sent"; this is disabled outside development.
+
+### Modules 2 and 3 — Hospitals, verification and resources (Stage 3, complete)
+
+- Hospital registration (`POST /api/auth/register/hospital`) creates a new hospital
+  (pending) and its first administrator in one transaction; registration numbers are unique.
+- Verification states are `pending, under_review, approved, rejected, changes_requested`
+  (the spec's "hospital_verifications" is realised as the append-only
+  `hospital_verification_reviews` history). Verification staff work in a limited
+  `/verification` area, not an admin portal.
+- Resources use a fixed catalogue of 18 types in 7 categories (the 6 required categories
+  plus "other equipment"). Emergency facilities are tracked by operational status, not as
+  beds. Each resource keeps total/occupied/reserved/out-of-service; `available` is generated
+  by the database.
+- Resource verification covers capacity; freshness is computed separately from
+  `last_updated_at` with configurable thresholds (30 and 120 minutes by default).
+- Every resource change is recorded in `healthcare_resource_history` (append-only).
+- Concurrent updates are protected by row locks plus optimistic versions (409 on conflict).
+- Not built (by design): specialist weekly schedules, appointment booking, ownership
+  transfer between administrators.

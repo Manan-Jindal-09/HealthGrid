@@ -82,7 +82,7 @@ export const ROLE_HOME: Record<UserRole, string> = {
   patient: '/patient/dashboard',
   hospital_admin: '/hospital/dashboard',
   ambulance_operator: '/operator/dashboard',
-  verification_staff: '/hospital/verify',
+  verification_staff: '/verification',
 }
 
 /** Name of the role's own area, for navigation. */
@@ -107,6 +107,7 @@ export function canAccessPath(role: UserRole, path: string): boolean {
     case 'ambulance_operator':
       return path.startsWith('/operator')
     case 'verification_staff':
-      return path.startsWith('/hospital/verify')
+      // /hospital/verify is the Stage 2 address; it redirects to /verification.
+      return path.startsWith('/verification') || path.startsWith('/hospital/verify')
   }
 }

@@ -73,7 +73,7 @@ describe('Login page', () => {
     ['patient', '/patient/dashboard'],
     ['hospital_admin', '/hospital/dashboard'],
     ['ambulance_operator', '/operator/dashboard'],
-    ['verification_staff', '/hospital/verify'],
+    ['verification_staff', '/verification'],
   ])('sends a %s to %s after signing in', async (role, home) => {
     const signedIn = makeUser(role)
     vi.mocked(authService.login).mockResolvedValue(tokenFor(signedIn))

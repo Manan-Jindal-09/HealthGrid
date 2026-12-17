@@ -4,12 +4,13 @@ _Last updated: 2026-12-17_
 
 ## Current position
 
-- **Completed stages:** Stage 1 — Project Foundation ✅ · Stage 2 — Authentication and User Management ✅
-- **Branch:** `feat/stage-2-auth` (Stage 2 commit), based on `main` (`af0a2ef`, Stage 1)
-- **Next stage:** Stage 3 — Hospital Portal (waiting for the owner's go-ahead)
-- **Next task:** 3.1 — explain, then build the `hospitals` model + migration, the
-  `users.hospital_id` foreign key and the hospital onboarding transaction
-  (`POST /api/hospitals/register`: new hospital + first admin, pending verification)
+- **Completed stages:** Stage 1 ✅ · Stage 2 ✅ · Stage 3 — Hospital Portal ✅
+- **Branches:** `main` (`af0a2ef`, Stage 1) ← `feat/stage-2-auth` (`e37434a`) ←
+  `feat/stage-3-hospitals` (Stage 3 commit). Not merged into `main` yet.
+- **Next stage:** Stage 4 — Patient Portal and Emergency Request Management (the owner sent
+  the Part 4 brief on 2026-12-17; work continues on top of Stage 3)
+- **Next task:** 4.1 — inspect, then design migration `0004` (patient profile fields,
+  `emergency_requests`, `emergency_request_history`)
 
 ## STAGE 1 — PROJECT FOUNDATION ✅
 
@@ -95,19 +96,45 @@ are not allowed (see `docs/database_design.md`, users table).
 - [✓] Backend tests pass · [✓] Frontend tests pass
 - [✓] Documentation updated · [✓] PROGRESS.md updated · [✓] Git commit created
 
+## STAGE 3 — HOSPITAL PORTAL ✅
+
+- [✓] 3.1 Inspect repository, branch `feat/stage-3-hospitals` created on top of Stage 2
+- [✓] 3.2 Models + migration `0003` (9 tables, 13 enums, FK `users.hospital_id`, append-only trigger); up → down → up and `alembic check` clean
+- [✓] 3.3 Hospital onboarding: hospital + first admin + first history row in one transaction
+- [✓] 3.4 Verification workflow (hospitals and resources) with append-only audit trails
+- [✓] 3.5 Hospital profile, departments, specialists (owner-only, soft delete, same-hospital composite FK)
+- [✓] 3.6 Resources: catalogue, generated availability, CHECK constraints, history, freshness, row lock + version
+- [✓] 3.7 Public read APIs for approved hospitals (no private fields)
+- [✓] 3.8 Hospital Portal UI (dashboard, profile, departments, specialists, resources, history, verification) and staff verification area
+- [✓] 3.9 Backend, frontend and browser tests; docs; commit
+
+### Verified results (2026-12-17)
+
+| Area | Check | Result |
+|---|---|---|
+| Database | `0003` up → down (types, tables, trigger function removed) → up on `healthgrid_test_db`; dev DB upgraded with its 3 users kept; `alembic check` clean | ✅ |
+| Backend | pytest **251/251** (140 Stage 1–2 + 111 Stage 3); Ruff check + format clean | ✅ |
+| Backend | Concurrency: 2 admins on version 1 → one 200, one 409, available 0 not −2; 8 writers with a stale version → 1×200, 7×409; 8 retrying admissions into 2 free ICU beds → exactly 2 admitted, 6 refused, history versions [1, 2, 3] | ✅ |
+| Backend | Security: 401 for all 20 management/verification endpoints without a token; 403 for patient/operator/staff on management; cross-hospital ids → 404; `hospital_id`/`role`/`available_quantity` in payloads → 422; public endpoints crawled for private strings: none found | ✅ |
+| Frontend | Vitest **100/100** (68 Stage 1–2 + 32 Stage 3); oxlint clean; `tsc -b` clean; production build OK, main chunk 462 kB (portal pages lazy-loaded) | ✅ |
+| E2E (browser) | Synthetic hospital registered → auto sign-in → pending dashboard with empty states; departments (case-insensitive duplicate refused), specialist, ICU beds 20/15/2/1 (live "2 available"), emergency department by status | ✅ |
+| E2E (browser) | Two tabs edited the same ICU resource: second save got the 409 conflict message, "Load the latest values" showed the other tab's change; history has exactly 3 rows | ✅ |
+| E2E (browser) | Verification staff (CLI) → `/verification` queue → start review → approve; timeline names the reviewer; public API then serves the hospital without registration number, e-mails or specialist phone | ✅ |
+| E2E (browser) | 375 px viewport: no horizontal overflow on the verification area | ✅ |
+
+Not covered in the browser (covered by backend integration and frontend tests instead):
+resource verification request/verify/dispute, rejection and changes-requested flows.
+
 ## Pending
 
-### Stage 3 — Hospital Portal (not started; waiting for confirmation)
-- [ ] 3.1 `hospitals` model + migration; FK `users.hospital_id → hospitals`; hospital onboarding (hospital + first admin in one transaction, pending verification)
-- [ ] 3.2 Verification workflow (`hospital_verifications`, verification staff review queue)
-- [ ] 3.3 Hospital profile management (owner-only)
-- [ ] 3.4 Departments and specialists
-- [ ] 3.5 Resources with consistency constraints, optimistic locking and history
-- [ ] 3.6 Freshness and verification labels
-- [ ] 3.7 Hospital portal UI, tests, docs, commit
+### Stage 4 — Patient Portal and Emergency Requests (in progress)
+- [ ] 4.1 Inspect; design migration `0004`
+- [ ] 4.2 Patient profile completion and hospital discovery APIs (distance, nearby, filters)
+- [ ] 4.3 Emergency requests: model, state machine, history, idempotency, hospital review
+- [ ] 4.4 Patient Portal UI (dashboard, profile, discovery, details, map), request form and tracking, hospital incoming requests
+- [ ] 4.5 Tests, browser E2E, docs, commit
 
 ### Later stages
-- [ ] Stage 4 — Patient Portal
 - [ ] Stage 5 — Real-time Infrastructure
 - [ ] Stage 6 — Intelligent Hospital Matching
 - [ ] Stage 7 — Ambulance Coordination
@@ -116,7 +143,10 @@ are not allowed (see `docs/database_design.md`, users table).
 ### Open items needing the owner
 - [ ] Create an empty GitHub repository and connect it (`git remote add origin …`, push `main` and `feat/stage-2-auth`).
 - [ ] After the first push, confirm the GitHub Actions CI run passes (written in Stage 1, not yet run on GitHub).
-- [ ] Merge `feat/stage-2-auth` into `main` (pull request or local merge) when satisfied.
+- [ ] Merge `feat/stage-2-auth` and `feat/stage-3-hospitals` into `main` when satisfied.
+- [ ] Optional: the Stage 3 browser test left a synthetic approved hospital ("Riverside Care
+  Hospital (synthetic E2E)") with admin `ritu.admin.e2e3@` and staff `nora.staff.e2e3@healthgrid.example`
+  in the development database. Their throwaway passwords are not recorded in the repository.
 - [ ] Optional: the E2E check left three synthetic accounts in the development database
   (`asha.verma.e2e@`, `ravi.operator.e2e@`, `vera.staff.e2e@healthgrid.example`) with
   throwaway passwords that are not recorded anywhere. To use one, set a new password with
@@ -138,6 +168,13 @@ are not allowed (see `docs/database_design.md`, users table).
 | B-9 | 2.17 | Sign-out and password change raced `ProtectedRoute`'s redirect; the "password changed" notice could be lost | Session-end notice carried by `AuthContext` and passed by `ProtectedRoute`; sign-out leaves protected pages before clearing the session | Fixed + verified in browser |
 | B-10 | 2.17 | Form errors stayed visible after the user corrected a field | `useFieldErrors` hook clears a field's error on edit (all 6 forms) | Fixed + tested |
 | B-11 | 2.18 | `alembic upgrade head --sql > schema.sql` writes UTF-16 in Windows PowerShell 5.1 | `database/generate_schema.py` writes UTF-8 with the generated-file header | Fixed |
+| B-12 | 3.2 | Test helper gave hospital admins random hospital ids, which the new FK rejects | `create_hospital()` helper; RBAC fixture creates hospitals A and B first | Fixed |
+| B-13 | 3.6 | SQLAlchemy 2.1 deprecates `select().distinct(col)` (DISTINCT ON) and the suite treats deprecations as errors | `.ext(postgresql.distinct_on(...))` | Fixed |
+| B-14 | 3.8 | Lint: refs written during render and setState inside effects (`useAsyncData`, `Modal`, profile form) | Loading derived from a request key; refs updated in effects; form state derived from data | Fixed |
+| B-15 | 3.8 | Mobile section button read "Hospital Portal ·Dashboard" to screen readers (space trimmed inside a span) | Space moved outside the span; test asserts the accessible name | Fixed + tested |
+| B-16 | 3.8 | Main JS chunk passed Vite's 500 kB warning | Portal and verification pages are lazy routes with a loading fallback | Fixed |
+| B-17 | 3.9 | `generate_schema.py` (offline `--sql`) crashed on the migration's orphan pre-check query | Pre-check skipped in offline mode only | Fixed |
+| B-18 | 3.9 | "1 specialists" in list footers | Singular label for a count of 1 | Fixed |
 
 ## Architectural decisions
 
@@ -152,6 +189,11 @@ window and family revocation on reuse · `token_version` security stamp · CSRF 
 Origin allow-list · Redis rate limits · patient-only public sign-up, invitation-only
 operators, CLI-only verification staff, hospital admins with their hospital in Stage 3 ·
 hashed one-time tokens in URL fragments · Argon2id.
+Stage 3: hospital + first admin in one transaction, no self-approval · verification state
+machine with row locks · generated `available_quantity` + CHECKs · row lock + version for
+resource writes · freshness separate from verification (which covers capacity) · fixed
+resource catalogue with status-tracked facilities · append-only audit tables (DB trigger) ·
+other hospitals' ids answer 404 · lazy-loaded portal pages (AD-26 … AD-36).
 
 ## Important configuration
 
@@ -177,6 +219,8 @@ Authentication settings (`.env`, defaults in `app/core/config.py`):
 | `REFRESH_COOKIE_SAMESITE` | `strict` | `none` is only accepted together with `Secure` |
 | `PASSWORD_RESET_DEV_EXPOSE_TOKEN` | `false` | `true` only in development; rejected in staging/production |
 | `RATE_LIMIT_ENABLED` | `true` | Must stay on in staging/production |
+| `RESOURCE_FRESH_MAX_MINUTES` | 30 | Freshness: "fresh" up to this age |
+| `RESOURCE_AGING_MAX_MINUTES` | 120 | "aging" up to this age, then "stale"; must be larger than the fresh threshold |
 
 ## Commands
 
