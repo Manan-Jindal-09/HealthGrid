@@ -1,4 +1,4 @@
-import { ArrowLeft, RefreshCw, Send, XCircle } from 'lucide-react'
+import { ArrowLeft, RefreshCw, Send, Sparkles, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router'
 import { ReasonDialog } from '../../components/hospital/ReasonDialog'
@@ -147,8 +147,9 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 export default function RequestDetailsPage() {
   const { requestId = '' } = useParams()
-  const routeState = useLocation().state as { justCreated?: boolean } | null
+  const routeState = useLocation().state as { justCreated?: boolean; sentTo?: string } | null
   const justCreated = Boolean(routeState?.justCreated)
+  const sentTo = routeState?.sentTo
   const { data, error, loading, reload, setData } = useAsyncData(() => getMyRequest(requestId), [requestId])
   const [cancelling, setCancelling] = useState(false)
   const [choosing, setChoosing] = useState(false)
@@ -185,8 +186,17 @@ export default function RequestDetailsPage() {
               <RefreshCw className="size-4" aria-hidden="true" />
               Refresh
             </Button>
+            {data.is_active && (
+              <Link
+                to={`/patient/matching/${data.id}`}
+                className="inline-flex items-center gap-2 rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-800"
+              >
+                <Sparkles className="size-4" aria-hidden="true" />
+                {data.status === 'submitted' ? 'Find suitable hospitals' : 'Recommendations'}
+              </Link>
+            )}
             {data.allowed_actions.includes('select_hospital') && (
-              <Button onClick={() => setChoosing(true)}>
+              <Button variant="secondary" onClick={() => setChoosing(true)}>
                 <Send className="size-4" aria-hidden="true" />
                 Choose a hospital
               </Button>
@@ -203,6 +213,12 @@ export default function RequestDetailsPage() {
       {justCreated && (
         <Alert tone="success" title="Request submitted">
           Reference {data.request_number}. It has not been accepted yet; follow its status here.
+          {data.status === 'submitted' && ' Use “Find suitable hospitals” to see ranked options, then choose one.'}
+        </Alert>
+      )}
+      {sentTo && data.status === 'pending_hospital_review' && (
+        <Alert tone="success" title={`Sent to ${sentTo}`}>
+          The hospital has not answered yet. This page updates when it does.
         </Alert>
       )}
       <StatusExplanation request={data} />

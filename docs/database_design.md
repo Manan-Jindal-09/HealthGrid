@@ -242,12 +242,19 @@ requires a reason, cancelled requires `cancelled_at`, age 0–130. Indexes
 `hospital_emergency_responses` table was not needed: a request goes to one hospital at a
 time and its decision is part of the status history.)
 
-### hospital_recommendations (Stage 6)
-`id uuid PK` · `emergency_request_id FK` · `hospital_id FK` · `run_id uuid` · `rank` ·
-`total_score` · `capability_score` · `availability_score` · `travel_time_score` ·
-`reliability_score` · `distance_m` · `eta_seconds` · `eta_source (osrm/estimated)` ·
-`is_eligible` · `rejection_reasons jsonb` · `explanation jsonb` · `weights_used jsonb` ·
-`created_at` · `UNIQUE (emergency_request_id, run_id, hospital_id)`.
+### hospital_matching_runs (implemented, Stage 6, append-only)
+`id uuid PK` · `emergency_request_id FK → emergency_requests (CASCADE)` ·
+`patient_id FK → patients (CASCADE)` · `algorithm_version varchar(16)` ·
+`criteria jsonb` (normalised requirements and filters) · `result jsonb` (the full response:
+ranked, provisional and excluded hospitals with scores, breakdowns, reasons and warnings) ·
+`eligible_count`, `provisional_count`, `excluded_count smallint` · `generated_at`.
+Indexes `(emergency_request_id, generated_at)` and `(patient_id, generated_at)`. Trigger
+`trg_hospital_matching_runs_append_only` (`reject_audit_modification()`).
+
+One row per matching run instead of the planned per-hospital `hospital_recommendations`
+table: a run is always read as a whole ("what did the patient see"), the snapshot is
+self-describing through `algorithm_version`, and no query needs per-hospital columns. It
+holds no patient coordinates, phone or medical text. Details: `docs/matching-engine.md`.
 
 ### ambulances (Stage 7)
 `id uuid PK` · `registration_number UNIQUE` · `vehicle_type (BLS/ALS)` · `owner_hospital_id FK NULL` ·
@@ -290,6 +297,7 @@ COMMIT;
 
 | `0003` | `20261217_0003_hospitals_and_resources.py` | 13 enum types; `hospitals` (GIST), FK `users.hospital_id → hospitals`, `hospital_verification_reviews`, `departments`, `specialists`, `healthcare_resources` (generated column + CHECKs), `healthcare_resource_history`, `resource_verification_reviews`; append-only trigger. Refuses to run if a user references a missing hospital (no data deleted). Tested up → down → up; `alembic check` clean. |
 | `0004` | `20261217_0004_patient_portal_and_emergency_requests.py` | Patient address/medical-notes columns; enums `emergency_request_type`, `emergency_priority`, `emergency_request_status`; `emergency_requests` (GIST, idempotency unique key, CHECKs) and append-only `emergency_request_history`. Tested up → down → up; `alembic check` clean. |
+| `0005` | `20261218_0005_hospital_matching_runs.py` | `hospital_matching_runs` (two indexes) and its append-only trigger. Tested up → down → up; `alembic check` clean. |
 
 Session state (refresh-token families, one-time tokens, rate-limit counters) lives in
 Redis, not PostgreSQL. See `docs/architecture.md` §8.4.

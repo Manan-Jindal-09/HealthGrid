@@ -134,6 +134,12 @@ Each module under `backend/app/modules/<name>/` contains:
 | AD-50 | REST is the source of truth: pages re-read after events and after every reconnect; resource rows patched only for a newer `version` | Pub/Sub is not durable; stale events never overwrite newer data. |
 | AD-51 | One `RealtimeClient` per tab (context), exponential backoff with jitter, heartbeat, `offline`/`online` handling, event de-duplication | No socket per component; no reconnect storms. |
 | AD-52 | Freshness labels age on the client from `last_updated_at` using the server's thresholds, never fresher than the server's label | Data becomes stale without any event; clock-skew safe. |
+| AD-53 | Matching is a deterministic, rule-based engine (hard filters, then a weighted 0–100 score over six dimensions, renormalised when a dimension does not apply); no ML | Explainable and testable; no defensible dataset exists for a learned model (spec §5, ML reserved). |
+| AD-54 | Pure engine core (no I/O, `now` passed in) behind a service that batch-loads facts in a fixed number of queries | Unit-testable without a database; no N+1 (8 queries for 5 or 80 hospitals). |
+| AD-55 | Requirement states confirmed / provisional / unavailable / missing; stale, unknown or disputed data is provisional (separate list) or excluded by `MATCHING_STALE_POLICY` | Unknown is never shown as available or as zero; the patient sees the uncertainty. |
+| AD-56 | ETA from OSRM only for the top 5, one `table` call, cached 300 s, rounded origin; informational, never scored; absent when unavailable | Bounded external calls; no fabricated travel times; scores stay comparable. |
+| AD-57 | Each run stored as one append-only JSON snapshot (`hospital_matching_runs`) with `algorithm_version` | Reproducible and auditable recommendations; reload without recomputation. |
+| AD-58 | The patient selects via the Stage 4 `select-hospital` transition; live resource events mark a result "may be outdated" and offer a refresh, never an automatic re-run | Patient stays in control; no automatic assignment; no surprise re-ranking; rate limit respected. |
 
 ## 6. Request flow (Stage 1)
 
@@ -221,6 +227,7 @@ as Argon2id hashes in PostgreSQL.
 |---|:-:|:-:|:-:|:-:|
 | Own account: profile, password | ✓ | ✓ | ✓ | ✓ |
 | Patient profile, emergencies, ambulance request | ✓ | | | |
+| Hospital matching for own requests (`matching:run_own`) | ✓ | | | |
 | Hospital search, public resource view | ✓ | ✓ | | ✓ |
 | Manage own hospital, departments, specialists, resources | | ✓ (own) | | |
 | Read/respond to emergencies sent to own hospital | | ✓ (own) | | |
@@ -341,7 +348,23 @@ REST action → service (lock, change, history) → db.commit()
 
 Full design, event catalogue, close codes and limits: `docs/realtime.md`.
 
-## 12. Interoperability (future)
+## 12. Hospital matching (Stage 6)
+
+```
+patient → POST /api/matching/recommendations
+  → own active request → requirements (mapping + aliases)
+  → approved hospitals within radius (PostGIS, GIST) → batch facts
+  → engine: filters → scores → rank → explanations   (pure, deterministic)
+  → optional OSRM ETA (top 5, cached) → append-only snapshot → response
+patient compares → select-hospital (Stage 4 state machine) → hospital reviews
+```
+
+Weights: availability 35, distance 25, freshness 15, verification 10, department/specialist
+10, emergency 5 (settings `MATCHING_*`). The recommendation page subscribes to the public
+channels of listed and excluded hospitals and shows "may be outdated" on changes.
+Full design, formulas and worked examples: `docs/matching-engine.md`.
+
+## 13. Interoperability (future)
 
 Tables keep `external_id` columns so hospitals, departments, specialists and resources
 can later map to HL7 FHIR `Organization`, `HealthcareService`, `PractitionerRole` and

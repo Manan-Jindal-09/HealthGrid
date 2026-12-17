@@ -416,5 +416,31 @@ CREATE TRIGGER trg_emergency_request_history_append_only BEFORE UPDATE OR DELETE
 
 UPDATE alembic_version SET version_num='0004' WHERE alembic_version.version_num = '0003';
 
+-- Running upgrade 0004 -> 0005
+
+CREATE TABLE hospital_matching_runs (
+    emergency_request_id UUID NOT NULL, 
+    patient_id UUID NOT NULL, 
+    algorithm_version VARCHAR(16) NOT NULL, 
+    criteria JSONB NOT NULL, 
+    result JSONB NOT NULL, 
+    eligible_count SMALLINT NOT NULL, 
+    provisional_count SMALLINT NOT NULL, 
+    excluded_count SMALLINT NOT NULL, 
+    generated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    id UUID DEFAULT gen_random_uuid() NOT NULL, 
+    CONSTRAINT pk_hospital_matching_runs PRIMARY KEY (id), 
+    CONSTRAINT fk_hospital_matching_runs_emergency_request_id_emergenc_dde5 FOREIGN KEY(emergency_request_id) REFERENCES emergency_requests (id), 
+    CONSTRAINT fk_hospital_matching_runs_patient_id_patients FOREIGN KEY(patient_id) REFERENCES patients (id)
+);
+
+CREATE INDEX ix_hospital_matching_runs_patient_generated ON hospital_matching_runs (patient_id, generated_at);
+
+CREATE INDEX ix_hospital_matching_runs_request_generated ON hospital_matching_runs (emergency_request_id, generated_at);
+
+CREATE TRIGGER trg_hospital_matching_runs_append_only BEFORE UPDATE OR DELETE ON hospital_matching_runs FOR EACH ROW EXECUTE FUNCTION reject_audit_modification();
+
+UPDATE alembic_version SET version_num='0005' WHERE alembic_version.version_num = '0004';
+
 COMMIT;
 

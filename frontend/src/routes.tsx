@@ -75,6 +75,10 @@ export const routes: RouteObject[] = [
                   },
                   { path: 'requests', lazy: lazyPage(() => import('./pages/patient/MyRequestsPage')) },
                   {
+                    path: 'matching/:requestId',
+                    lazy: lazyPage(() => import('./pages/patient/MatchingPage')),
+                  },
+                  {
                     path: 'requests/:requestId',
                     lazy: lazyPage(() => import('./pages/patient/RequestDetailsPage')),
                   },

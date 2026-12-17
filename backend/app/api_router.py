@@ -16,6 +16,7 @@ from app.modules.emergencies.router import hospital_router as hospital_requests_
 from app.modules.emergencies.router import router as emergencies_router
 from app.modules.health.router import router as health_router
 from app.modules.hospitals.router import router as hospitals_router
+from app.modules.matching.router import router as matching_router
 from app.modules.patients.router import router as patients_router
 from app.modules.resources.router import router as resources_router
 from app.modules.specialists.router import router as specialists_router
@@ -38,3 +39,4 @@ api_router.include_router(hospitals_router)
 api_router.include_router(verification_router)
 api_router.include_router(emergencies_router)
 api_router.include_router(realtime_router)
+api_router.include_router(matching_router)

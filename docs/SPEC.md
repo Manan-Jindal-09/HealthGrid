@@ -513,8 +513,9 @@ changing its scope. Details live in `docs/architecture.md` and `docs/api_documen
 - Request statuses: submitted, pending_hospital_review, accepted, declined, cancelled,
   completed, expired. Priority is self-reported and labelled as such everywhere.
 - Hospitals review requests sent to them (accept with note, decline with reason, complete).
-- No automatic hospital matching, recommendation, triage or ambulance dispatch yet (Stages
-  6–7). Live updates use polling until the Stage 5 WebSocket layer.
+- No automatic hospital matching, recommendation, triage or ambulance dispatch in Stage 4
+  (recommendations arrived in Stage 6; dispatch is Stage 7). Polling was replaced by the
+  Stage 5 WebSocket layer.
 
 ### Modules 2 and 3 — Hospitals, verification and resources (Stage 3, complete)
 
@@ -549,3 +550,20 @@ changing its scope. Details live in `docs/architecture.md` and `docs/api_documen
 - Audit logging is provided by the append-only per-domain history tables; a generic
   `audit_logs` table is pending the owner's decision.
 - Details: `docs/realtime.md`.
+
+### Module 5 — Intelligent hospital matching (Stage 6, complete)
+
+- Five stages as specified: requirement extraction (centralised mapping with aliases), hard
+  filtering (approved/active, required resources, department, on-duty/on-call specialist,
+  emergency services, radius), weighted 0–100 scoring, deterministic ranking, explanations.
+- The spec's 4-weight example (capability 35, availability 25, travel time 20, reliability 20)
+  was refined by the Stage 6 brief into six configurable dimensions: availability 35,
+  distance 25, freshness 15, verification 10, department/specialist 10, emergency 5. Travel
+  time is shown when OSRM is configured but not scored (it is only computed for a shortlist).
+- Stale, unknown or disputed availability is never treated as confirmed: such hospitals are
+  listed separately as provisional (or excluded, by configuration).
+- Dynamic re-evaluation: the recommendation page is told live when a listed or excluded
+  hospital's resources change and offers a refresh; it does not re-run on its own.
+- The patient selects the hospital through the existing request workflow; no automatic
+  assignment or acceptance. Every run is stored append-only (`hospital_matching_runs`).
+- Details: `docs/matching-engine.md`.

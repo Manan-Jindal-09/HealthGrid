@@ -121,6 +121,26 @@ Read these before any change:
   events and on resync; patch rows only for a newer `version`.
 - Tests mock the socket globally (`src/test/realtime.ts`); drive events with `realtime.emit`.
 
+## Matching rules (Stage 6)
+
+- The engine (`modules/matching/engine.py`, `filters.py`, `scoring.py`, `explanations.py`)
+  stays pure: no database, network or clock access (pass `now`). I/O lives in `service.py`
+  and `distance.py`.
+- Requirement names map only through `modules/matching/requirements.py`; never compare
+  resource names elsewhere. New resource types must be added there and in `catalogue.py`.
+- Hard filters always run before scoring. Never treat missing data as zero or as available;
+  stale/unknown/disputed data is provisional (or excluded), never "confirmed".
+- Weights come from settings (`MATCHING_*`); score tables live in `matching/config.py` and
+  change only together with `ALGORITHM_VERSION`.
+- Explanations must be backed by a structured fact; never say "verified" unless every matched
+  resource is verified; never clinical wording; never use the description or symptoms.
+- ETA is optional (OSRM), never fabricated, never scored, labelled "no live traffic".
+- Patients match only their own active requests (404 otherwise). Never assign or accept a
+  hospital automatically; selection goes through `select-hospital`.
+- `hospital_matching_runs` is append-only; it must not contain patient coordinates, phone
+  or medical text.
+- Synthetic demo data: `database/seed_data.py` (refuses staging/production, never at startup).
+
 ## Frontend conventions (`frontend/`)
 
 - React 19 + TypeScript (strict) + Vite + Tailwind v4 + React Router + Axios.

@@ -367,13 +367,70 @@ cancelled|completed|status_changed`, `hospital.verification_changed`.
 Channels: `user:{id}`, `hospital:{id}`, `verification` (joined automatically by role),
 `request:{id}`, `public:hospital:{id}`, `public:resources` (on request, checked on the server).
 
+### Stage 6: hospital matching
+
+Algorithm, scores and worked examples: [`docs/matching-engine.md`](matching-engine.md).
+All three need a patient (`matching:run_own`); another patient's ids answer **404**.
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/matching/recommendations` | Run matching for one of the caller's active requests; stores and returns the result. 20 runs per 10 minutes. |
+| GET | `/api/matching/recommendations/{recommendation_id}` | A stored run (request status and `selectable` refreshed) |
+| GET | `/api/matching/requests/{emergency_request_id}` | Latest stored run for the request; 404 `no_matching_run` if none |
+
+Request body (`extra` fields rejected):
+
+```json
+{
+  "emergency_request_id": "uuid",
+  "max_radius_km": 50,
+  "hospital_types": ["general_hospital"],
+  "ownership_types": ["government"],
+  "department": "Cardiology",
+  "specialization": "Cardiologist",
+  "resource_types": ["ct_scanner"],
+  "emergency_services_only": false,
+  "limit": 10
+}
+```
+
+Response (abridged):
+
+```json
+{
+  "recommendation_id": "uuid", "request_number": "ER-261217-8VE6Y7",
+  "request_status": "submitted", "selectable": true, "algorithm_version": "1.0",
+  "generated_at": "2026-12-18T03:28:00Z", "location_source": "emergency_request",
+  "criteria": {"requirements": [{"key": "category:icu_beds", "label": "ICU beds", "resource_types": ["icu_bed"], "source": "request_type"}], "radius_km": 50},
+  "results": [{
+    "rank": 1, "eligibility_status": "eligible", "overall_score": 95.3,
+    "hospital": {"id": "uuid", "name": "Riverside Multispecialty (synthetic)", "latitude": 18.54, "longitude": 73.86, "...": "..."},
+    "distance": {"distance_km": 2.54, "source": "postgis", "straight_line": true},
+    "eta": null,
+    "score_breakdown": [{"key": "resource_availability", "score": 100, "weight": 35, "effective_weight": 0.4118}],
+    "requirements": [{"label": "ICU beds", "state": "confirmed", "available_quantity": 6, "freshness_status": "fresh", "verification_status": "hospital_reported"}],
+    "matching_reasons": ["ICU beds: 6 beds reported available (updated 6 min ago)."],
+    "warnings": ["ICU beds figures are hospital-reported, not independently verified."]
+  }],
+  "provisional_results": [], "excluded_hospitals": [{"name": "…", "reason_codes": ["resource_no_record"], "reasons": ["…"]}],
+  "eligible_count": 4, "provisional_count": 2, "excluded_count": 3, "candidates_considered": 9,
+  "routing": {"provider": null, "available": false, "note": "Routing is not configured."},
+  "limitations": ["For life-threatening emergencies, contact your local emergency services immediately. …"]
+}
+```
+
+Errors: 401 · 403 (not a patient) · 404 `emergency_request_not_found`,
+`recommendation_not_found`, `no_matching_run` · 409 `matching_not_available` (closed
+request) · 422 validation / unknown resource type · 429 rate limited. The patient then uses
+the existing `POST /api/emergency-requests/{id}/select-hospital`; nothing is assigned or
+accepted automatically.
+
 ## Planned endpoints
 
 | Module (stage) | Endpoints | Roles |
 |---|---|---|
-| Matching (6) | `POST /api/matching/emergencies/{id}/run` · `GET /api/matching/emergencies/{id}/recommendations` | patient (own) / target hospital |
 | Ambulances (7) | `POST /api/ambulances` · `GET /api/ambulances/me` · `PATCH /api/ambulances/me/status` · `POST /api/ambulances/me/location` | operator (own) |
 | Assignments (7) | `POST /api/emergencies/{id}/ambulance-request` · `GET /api/assignments/{id}` · `POST /api/assignments/{id}/accept` · `POST /api/assignments/{id}/decline` · `PATCH /api/assignments/{id}/status` · `POST /api/assignments/{id}/destination-change/propose` · `POST /api/assignments/{id}/destination-change/confirm` | per action |
 | Routing (7) | `GET /api/routing/route?from=lat,lng&to=lat,lng` | authenticated |
 | Audit (5) | `GET /api/audit?entity_type&entity_id` | hospital_admin (own), verification_staff |
-| Real-time additions (6–7) | channels `ambulance:{id}`, assignment channels; events `ambulance.location`, `assignment.status_changed`, `recommendation.invalidated` on the Stage 5 WebSocket | channel ACL server-side |
+| Real-time additions (7) | channels `ambulance:{id}`, assignment channels; events `ambulance.location`, `assignment.status_changed` on the Stage 5 WebSocket | channel ACL server-side |

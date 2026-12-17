@@ -25,6 +25,7 @@ from app.database.models.hospital import (
     Specialist,
     SpecialistAvailability,
 )
+from app.database.models.matching import HospitalMatchingRun
 from app.database.models.patient import BloodGroup, Patient, PatientSex
 from app.database.models.resource import (
     HealthcareResource,
@@ -54,6 +55,7 @@ __all__ = [
     "HealthcareResource",
     "HealthcareResourceHistory",
     "Hospital",
+    "HospitalMatchingRun",
     "HospitalReviewAction",
     "HospitalType",
     "HospitalVerificationReview",

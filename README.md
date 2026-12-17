@@ -235,6 +235,27 @@ admin, one as a patient. If the connection drops, the header says "Reconnecting�
 "Offline — showing latest available data", and pages re-read their data after reconnecting.
 Design and event catalogue: [docs/realtime.md](docs/realtime.md).
 
+### Hospital recommendations (Stage 6)
+
+From a submitted request, **Find suitable hospitals** opens `/patient/matching/:requestId`.
+The engine keeps only approved hospitals that report what the request needs, scores them
+(availability 35, distance 25, freshness 15, verification 10, department/specialist 10,
+emergency 5, all configurable), ranks them and explains each one. Hospitals with stale or
+unknown data are listed separately as "Unconfirmed availability". The page has a map,
+side-by-side comparison and a banner when a listed hospital's availability changes. The
+patient chooses where to send the request; nothing is assigned or accepted automatically,
+and the score is not a medical assessment. Travel time appears only if `OSRM_BASE_URL`
+points to an OSRM server. Details: [docs/matching-engine.md](docs/matching-engine.md).
+
+Synthetic hospitals around Pune for trying it (development only, labelled synthetic):
+
+```powershell
+cd backend
+.\venv\Scripts\python.exe ..\database\seed_data.py --approve-as <verification-staff-email>
+```
+
+Rerun with `--refresh` to reset their quantities and update times.
+
 ### Tests and checks
 
 Backend tests never touch development data: they use the database `healthgrid_test_db`
@@ -312,7 +333,7 @@ first, or set `BACKEND_PORT=8001`.
 3. ✅ Hospital portal (profile, departments, specialists, resources, verification)
 4. ✅ Patient portal (profile, location, emergency requests, discovery)
 5. ✅ Real-time infrastructure (WebSockets, live freshness)
-6. Intelligent hospital matching
+6. ✅ Intelligent hospital matching (explainable scoring, comparison, live outdated banner)
 7. Ambulance coordination and routing (OSRM)
 8. Testing, CI/CD and deployment
 

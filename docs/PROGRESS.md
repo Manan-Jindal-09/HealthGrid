@@ -4,11 +4,12 @@ _Last updated: 2026-12-18_
 
 ## Current position
 
-- **Completed stages:** Stage 1 ✅ · Stage 2 ✅ · Stage 3 ✅ · Stage 4 ✅ · Stage 5 — Real-time ✅
+- **Completed stages:** Stage 1 ✅ · Stage 2 ✅ · Stage 3 ✅ · Stage 4 ✅ · Stage 5 ✅ · Stage 6 — Matching ✅
 - **Branches (stacked, none merged into `main` yet):** `main` (`af0a2ef`) ←
   `feat/stage-2-auth` (`e37434a`) ← `feat/stage-3-hospitals` (`7716b5c`) ←
-  `feat/stage-4-patient-portal` (`10e555a`) ← `feat/stage-5-realtime` (Stage 5 commit)
-- **Next stage:** Stage 6 — Intelligent Hospital Matching. Waiting for the owner's go-ahead.
+  `feat/stage-4-patient-portal` (`10e555a`) ← `feat/stage-5-realtime` (`b163a9d`) ←
+  `feat/stage-6-matching` (Stage 6 commit)
+- **Next stage:** Stage 7 — Ambulance Coordination and Live GPS Tracking. Waiting for the owner's go-ahead.
 
 ## STAGE 1 — PROJECT FOUNDATION ✅
 
@@ -183,10 +184,36 @@ see the open items.
 | E2E (browser) | Patient goes offline (indicator "Offline — showing latest available data"), admin sets 13 occupied, patient still shows 5; back online → "Live updates on" and 3 available (REST resync) | ✅ |
 | E2E (browser) | Admin signs out: server logs `WebSocket closed … code=0`; indicator removed. Handshake log lines show `ticket=[redacted]` | ✅ |
 
+## STAGE 6 — INTELLIGENT HOSPITAL MATCHING ✅
+
+- [✓] 6.1 Inspection: Stages 3–5 verified (353 backend + 138 frontend tests at `b163a9d`); branch `feat/stage-6-matching`; dependencies present (resources with generated availability, freshness, verification, request types/categories, PostGIS locations, `select-hospital`, public hospital channels)
+- [✓] 6.2 Engine (`modules/matching/`): centralised requirement mapping + aliases; hard filters (approved/active, required resources, department, on-duty/on-call specialist, emergency services, radius); confirmed / provisional / unavailable / missing states; six weighted dimensions with renormalisation; deterministic ranking; explanations from structured facts
+- [✓] 6.3 PostGIS distance + radius; optional OSRM ETA (top 5, one call, cached, never scored, never fabricated)
+- [✓] 6.4 API: `POST /api/matching/recommendations`, `GET …/recommendations/{id}`, `GET …/requests/{id}`; permission `matching:run_own`; rate limit; append-only `hospital_matching_runs` (migration `0005`)
+- [✓] 6.5 Patient UI `/patient/matching/:requestId`: filters, ranked cards with score breakdown, reasons and warnings, unconfirmed and excluded lists, map with rank markers, comparison (up to 3), confirm-and-send through the existing workflow, live "may be outdated" banner, limitations
+- [✓] 6.6 Synthetic seed script `database/seed_data.py` (8 hospitals around Pune, varied distances/freshness/verification; rerunnable; refuses staging/production)
+- [✓] 6.7 Tests, performance check, browser E2E, docs (`docs/matching-engine.md`), commit
+
+### Verified results (2026-12-18)
+
+| Area | Check | Result |
+|---|---|---|
+| Backend | pytest **404/404** (353 earlier + 51 Stage 6: 37 engine unit, 14 API integration); Ruff check + format clean | ✅ |
+| Backend | Migration 0005 up → down → up; `alembic check`: "No new upgrade operations detected"; `schema.sql` regenerated | ✅ |
+| Backend | Eligibility: pending/rejected/inactive hospitals excluded; missing vs none-available vs stale/unknown/disputed distinguished; off-duty specialist not counted; emergency services required when needed; radius | ✅ |
+| Backend | Scoring: formula, quantity cap, distance decay (0/5/20/50 km → 100/100/36.8/5.0), freshness and verification independent, renormalisation without location, mandatory filters beat high scores, stable tie-breaks, identical output for identical input | ✅ |
+| Backend | Security: other patient's request/run 404, no token 401, other roles 403, closed request 409, bad input 422, 21st run in 10 min 429; no description, phone, address or patient coordinates in response or stored run; stored runs cannot be updated | ✅ |
+| Backend | OSRM stub: one table call for 5 hospitals, second run from cache, origin rounded; slow / down / unroutable routing → no ETA, same scores | ✅ |
+| Performance | 80 approved hospitals, 160 resources, routing off, local Docker: **8 SQL queries** (same as with 5 hospitals), **171 ms**, response **29,099 bytes** | ✅ measured |
+| Frontend | Vitest **145/145** (138 earlier + 7 Stage 6); oxlint, `tsc -b`, production build clean (MatchingPage chunk 21 kB, main chunk 477 kB) | ✅ |
+| E2E (browser) | Patient (localhost) submits ER-261217-8VE6Y7 (ICU + oxygen, no hospital) → "Find suitable hospitals" → 4 confirmed, 2 unconfirmed (stale / unknown), 3 not suitable of 9 within 50 km; rank 1 scored 95.3 as in the worked example; "Travel time not available" (no OSRM) | ✅ |
+| E2E (browser) | Comparison of ranks 1 and 3 shows score, distance, per-resource availability, freshness and verification side by side; 375 px viewport: no horizontal overflow | ✅ |
+| E2E (browser) | Admin (127.0.0.1) adds oxygen beds to the excluded E2E hospital → patient page (not reloaded) shows "Recommendations may be outdated — Availability at Riverside Care Hospital (synthetic E2E) changed"; no automatic re-run. Refresh → 5 confirmed, that hospital ranked 2 | ✅ |
+| E2E (browser) | Send to rank 2 via confirm dialog ("Sending is not an acceptance") → request "Waiting for hospital review"; the hospital's requests page lists ER-261217-8VE6Y7 as waiting | ✅ |
+
 ## Pending
 
 ### Later stages
-- [ ] Stage 6 — Intelligent Hospital Matching
 - [ ] Stage 7 — Ambulance Coordination
 - [ ] Stage 8 — Testing and Deployment (includes Content-Security-Policy, proxy headers, email delivery decision)
 
@@ -199,6 +226,9 @@ see the open items.
 - [ ] Production reverse proxy must forward WebSocket upgrades on `/api/ws` (Stage 8).
 - [ ] Optional: the Stage 5 browser test added request ER-261217-C2JZEG (accepted) for the synthetic patient and changed the synthetic hospital's ICU counts.
 - [ ] Check whether OpenStreetMap tiles load in your normal browser (they were blocked by a certificate error in the in-app browser).
+- [ ] Optional: the Stage 6 browser test seeded 8 synthetic hospitals (`SYN-PUNE-001…008`, approved by `nora.staff.e2e3@`), added an oxygen-bed resource to "Riverside Care Hospital (synthetic E2E)" and sent request ER-261217-8VE6Y7 to it (waiting for review).
+- [ ] Decide whether to run a self-hosted OSRM server for travel-time estimates (`OSRM_BASE_URL`); Stage 7 routing needs one anyway.
+- [ ] Review the initial matching weights (35/25/15/10/10/5) with qualified personnel before any real use.
 - [ ] Optional: the Stage 3 browser test left a synthetic approved hospital ("Riverside Care
   Hospital (synthetic E2E)") with admin `ritu.admin.e2e3@` and staff `nora.staff.e2e3@healthgrid.example`
   in the development database. Their throwaway passwords are not recorded in the repository.
@@ -238,6 +268,10 @@ see the open items.
 | B-24 | 5.6 | Hospital dashboard would swap to a full-page spinner on every live reload | Spinner only while no data has loaded yet | Fixed |
 | B-25 | 5.7 | Status indicator rendered twice (desktop and mobile slots): duplicate live region | One responsive indicator (short text on phones, full text for screen readers) | Fixed + tested |
 | B-26 | 5.8 | Found in the browser: Uvicorn logged the full `/api/ws?ticket=…` handshake URL | Logging filter redacts `ticket=` on Uvicorn loggers; regression test | Fixed + verified |
+| B-27 | 6.4 | Privacy test flagged `73.8567` in the response: the test hospital shared the patient's longitude (hospital coordinates are public) | Test hospital placed at different coordinates; assertion kept strict | Fixed |
+| B-28 | 6.5 | Lint: filters restored from the stored run with `setState` inside an effect | State adjusted during render, once per stored run | Fixed |
+| B-29 | 6.7 | Found in the browser: "1 beds reported available" and "Only 1 bed of ICU beds" | Singular units; warning reads "Only 1 bed reported available for ICU beds; it may be taken before arrival" | Fixed + tested |
+| B-30 | 6.7 | Found in the browser: adding the missing resource to an *excluded* hospital did not mark results outdated (only listed hospitals were watched) | Page also subscribes to excluded hospitals' public channels | Fixed + tested + verified |
 
 ## Architectural decisions
 
@@ -266,6 +300,10 @@ publish after commit, best effort, no outbox · single-use 30 s tickets instead 
 URLs · server-side channel ACL · minimal per-audience payloads · resync on reconnect ·
 version-guarded row patches · freshness ages on the client from server thresholds
 (AD-45 … AD-52). Details: `docs/realtime.md`.
+Stage 6: deterministic rule-based matching, no ML · pure engine core with batch-loaded
+facts · provisional list for stale/unknown/disputed data · OSRM ETA optional, never scored ·
+append-only JSON snapshot per run · patient selects through the existing workflow, live
+"outdated" banner without automatic re-run (AD-53 … AD-58). Details: `docs/matching-engine.md`.
 
 ## Important configuration
 

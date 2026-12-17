@@ -129,6 +129,38 @@ class Settings(BaseSettings):
     # Abuse protection: maximum open (submitted/pending/accepted) requests per patient.
     emergency_max_active_requests: int = Field(default=3, ge=1, le=10)
 
+    # ---------- Hospital matching (Stage 6) ----------
+    # Initial engineering assumptions, NOT medically validated parameters. Weights are
+    # relative: dimensions that do not apply to a request are left out and the rest
+    # re-normalised (see docs/matching-engine.md).
+    matching_weight_resource_availability: float = Field(default=35, ge=0, le=100)
+    matching_weight_distance: float = Field(default=25, ge=0, le=100)
+    matching_weight_freshness: float = Field(default=15, ge=0, le=100)
+    matching_weight_verification: float = Field(default=10, ge=0, le=100)
+    matching_weight_department: float = Field(default=10, ge=0, le=100)
+    matching_weight_emergency: float = Field(default=5, ge=0, le=100)
+    # Distance score: 100 up to the preferred distance, then exponential decay.
+    matching_preferred_distance_km: float = Field(default=5, ge=0, le=100)
+    matching_distance_decay_km: float = Field(default=15, gt=0, le=500)
+    matching_default_radius_km: float = Field(default=50, gt=0, le=500)
+    matching_max_radius_km: float = Field(default=200, gt=0, le=1000)
+    matching_default_results: int = Field(default=10, ge=1, le=50)
+    matching_max_results: int = Field(default=25, ge=1, le=100)
+    # Hospitals considered per run (nearest first) before scoring.
+    matching_candidate_limit: int = Field(default=200, ge=10, le=2000)
+    # Units at which a count resource reaches the full availability score (more
+    # units beyond this do not make a hospital "better").
+    matching_quantity_target: int = Field(default=5, ge=1, le=100)
+    # "provisional": stale data is listed separately as unconfirmed; "exclude": dropped.
+    matching_stale_policy: Literal["provisional", "exclude"] = "provisional"
+    matching_runs_per_10_minutes: int = Field(default=20, ge=1, le=200)
+    # Optional OSRM routing for ETAs (e.g. http://127.0.0.1:5000). Empty = disabled;
+    # ETA is informational and never used in the score.
+    osrm_base_url: str = ""
+    osrm_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
+    osrm_max_routes: int = Field(default=5, ge=0, le=25)
+    osrm_cache_seconds: int = Field(default=300, ge=0, le=3600)
+
     @model_validator(mode="after")
     def _forbid_placeholder_secrets_outside_dev(self) -> "Settings":
         if self.environment in ("staging", "production"):

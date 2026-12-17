@@ -35,6 +35,7 @@ class Permission(StrEnum):
     EMERGENCY_READ_OWN = "emergency:read_own"  # Stage 4
     HOSPITAL_SEARCH = "hospital:search"  # Stage 4
     RESOURCE_READ_PUBLIC = "resource:read_public"  # Stage 4
+    MATCHING_RUN_OWN = "matching:run_own"  # Stage 6: recommendations for own requests
     AMBULANCE_REQUEST = "ambulance:request"  # Stage 7
 
     # ----- Hospital admin (always scoped to their own hospital) -----
@@ -69,6 +70,7 @@ ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {
         Permission.EMERGENCY_READ_OWN,
         Permission.HOSPITAL_SEARCH,
         Permission.RESOURCE_READ_PUBLIC,
+        Permission.MATCHING_RUN_OWN,
         Permission.AMBULANCE_REQUEST,
     },
     UserRole.HOSPITAL_ADMIN: _SELF_SERVICE
