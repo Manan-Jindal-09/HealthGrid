@@ -53,14 +53,46 @@ Read these before any change:
   `alembic upgrade head`; regenerate `database/schema.sql` afterwards.
 - Type hints everywhere. Lint/format: `.\venv\Scripts\ruff.exe check app` and `ruff format app`.
 - Tests: `.\venv\Scripts\python.exe -m pytest` (integration tests marked `integration`
-  need the containers).
+  need the containers). Tests run against `healthgrid_test_db` and Redis DB 1 / prefix
+  `hgtest` (set in `app/tests/conftest.py`); never point tests at development data. Shared
+  test helpers live in `app/tests/helpers.py`.
+- Regenerate `database/schema.sql` after a migration with
+  `.\venv\Scripts\python.exe ..\database\generate_schema.py` (never `>` redirection: PowerShell
+  5.1 writes UTF-16).
+
+## Authentication and authorization rules (Stage 2)
+
+- Protect endpoints with the dependencies in `app/modules/auth/dependencies.py`:
+  `CurrentUser` (signed in + active), `require_role(...)`, `require_permission(...)`, and an
+  ownership check such as `require_hospital_ownership(hospital_id, user)`. Every hospital- or
+  ambulance-scoped endpoint needs BOTH a permission check and an ownership check.
+- New permissions go into `app/core/permissions.py` (`Permission`, `ROLE_PERMISSIONS`); keep
+  the matrix in `docs/architecture.md` §8.5 in sync.
+- Public self-registration is for patients only. Never add an endpoint that lets a user set
+  their own `role`, `hospital_id`, `is_active` or verification status.
+- Never log or return passwords, password hashes, refresh tokens or one-time tokens. Store
+  only hashes (Argon2id for passwords, SHA-256 for one-time tokens).
+- Redis keys always go through `app/core/redis_keys.redis_key(...)` (prefix per environment).
+- Anything that must end a user's sessions calls `sessions.revoke_all_for_user` and bumps
+  `users.token_version`.
+- Account administration that has no portal (staff accounts, operator invitations,
+  activation) goes into `app/cli.py`, not into an admin UI (no admin command center).
 
 ## Frontend conventions (`frontend/`)
 
 - React 19 + TypeScript (strict) + Vite + Tailwind v4 + React Router + Axios.
-- All HTTP goes through `src/services/apiClient.ts` (`apiClient`, `toApiError`); one
-  `<feature>Service.ts` per backend module; response types in `src/types/` mirror the
-  Pydantic schemas.
+- All HTTP goes through `src/services/api.ts` (`apiClient`, `toApiError`, token refresh);
+  one `<feature>.service.ts` per backend module (`auth.service.ts`, `users.service.ts`, ...);
+  response types in `src/types/` mirror the Pydantic schemas.
+- Auth state comes only from `useAuth()` (`src/context/AuthContext.tsx`). The access token
+  lives in memory inside `api.ts`; never put tokens in `localStorage`/`sessionStorage`.
+- Route protection: wrap routes in `ProtectedRoute` + `RoleGuard allow={[...]}`
+  (`src/routes.tsx`); keep `canAccessPath` / `ROLE_HOME` in `src/types/auth.ts` in sync.
+  Guards are UX only; the backend must enforce the same rule.
+- Forms: `TextField` / `PasswordField` / `Checkbox` from `src/components/form/`, errors via
+  `useFieldErrors`, password rules mirrored in `src/utils/validation.ts`.
+- Tests render the real routes with `renderApp()` from `src/test/utils.tsx` and mock
+  `services/auth.service`.
 - Pages: `src/pages/patient/`, `src/pages/hospital/`, operator view in
   `src/ambulance/OperatorView/`. Shared UI in `src/components/` (`ui/` for primitives).
 - Every data view handles loading, error and empty states. Never hard-code a success state.

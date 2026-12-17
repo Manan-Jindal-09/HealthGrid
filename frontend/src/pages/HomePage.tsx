@@ -15,6 +15,8 @@ import { Link } from 'react-router'
 import { SystemStatusCard } from '../components/SystemStatusCard'
 import { Card } from '../components/ui/Card'
 import { StageBadge } from '../components/ui/StageBadge'
+import { useAuth } from '../hooks/useAuth'
+import { ROLE_HOME, ROLE_PORTAL_NAME } from '../types/auth'
 
 interface PortalSummary {
   to: string
@@ -89,12 +91,13 @@ const CAPABILITIES: { icon: ReactNode; title: string; text: string; stage: numbe
   {
     icon: <ShieldCheck className="size-5" aria-hidden="true" />,
     title: 'Secure access',
-    text: 'JWT authentication with role-based permissions for every portal.',
+    text: 'JWT access tokens, rotating HttpOnly refresh cookies and role-based permissions.',
     stage: 2,
   },
 ]
 
 export default function HomePage() {
+  const { user } = useAuth()
   return (
     <div className="space-y-16">
       <section className="grid items-start gap-10 lg:grid-cols-[1.25fr_1fr]">
@@ -111,19 +114,31 @@ export default function HomePage() {
             recommendations and live ambulance coordination.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
-            <Link
-              to="/patient"
-              className="inline-flex items-center gap-2 rounded-xl bg-brand-700 px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-brand-800"
-            >
-              Patient Portal
-              <ArrowRight className="size-4" aria-hidden="true" />
-            </Link>
-            <Link
-              to="/hospital"
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50"
-            >
-              Hospital Portal
-            </Link>
+            {user ? (
+              <Link
+                to={ROLE_HOME[user.role]}
+                className="inline-flex items-center gap-2 rounded-xl bg-brand-700 px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-brand-800"
+              >
+                Go to {ROLE_PORTAL_NAME[user.role]}
+                <ArrowRight className="size-4" aria-hidden="true" />
+              </Link>
+            ) : (
+              <>
+                <Link
+                  to="/register"
+                  className="inline-flex items-center gap-2 rounded-xl bg-brand-700 px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-brand-800"
+                >
+                  Create patient account
+                  <ArrowRight className="size-4" aria-hidden="true" />
+                </Link>
+                <Link
+                  to="/login"
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+                >
+                  Sign in
+                </Link>
+              </>
+            )}
           </div>
         </div>
 

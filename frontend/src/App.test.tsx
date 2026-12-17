@@ -1,10 +1,12 @@
-import { render, screen } from '@testing-library/react'
-import { createMemoryRouter, RouterProvider } from 'react-router'
+import { screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError } from './services/apiClient'
-import * as healthService from './services/healthService'
+import { ApiError } from './services/api'
+import * as authService from './services/auth.service'
+import * as healthService from './services/health.service'
+import { NO_SESSION, renderApp } from './test/utils'
 import type { HealthResponse } from './types/health'
-import { routes } from './routes'
+
+vi.mock('./services/auth.service')
 
 const HEALTHY: HealthResponse = {
   status: 'healthy',
@@ -23,25 +25,31 @@ const HEALTHY: HealthResponse = {
   },
 }
 
-function renderAt(path: string) {
-  const router = createMemoryRouter(routes, { initialEntries: [path] })
-  return render(<RouterProvider router={router} />)
-}
-
 describe('HealthGrid app shell', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+    vi.mocked(authService.restoreSession).mockRejectedValue(NO_SESSION)
   })
 
   it('renders the landing page with real health data from the service', async () => {
     vi.spyOn(healthService, 'fetchHealth').mockResolvedValue(HEALTHY)
 
-    renderAt('/')
+    renderApp('/')
 
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Find the right hospital')
     expect(await screen.findByText('All systems operational')).toBeInTheDocument()
     expect(screen.getByText(/postgres 16\.9 · postgis 3\.5\.2/)).toBeInTheDocument()
     expect(screen.getByText(/redis 7\.4\.5/)).toBeInTheDocument()
+  })
+
+  it('offers sign-in and registration to visitors', async () => {
+    vi.spyOn(healthService, 'fetchHealth').mockResolvedValue(HEALTHY)
+    renderApp('/')
+    expect(await screen.findByRole('link', { name: 'Create patient account' })).toHaveAttribute(
+      'href',
+      '/register',
+    )
+    expect(screen.getAllByRole('link', { name: 'Sign in' })[0]).toHaveAttribute('href', '/login')
   })
 
   it('shows a degraded state when a dependency is down', async () => {
@@ -59,7 +67,7 @@ describe('HealthGrid app shell', () => {
       },
     })
 
-    renderAt('/')
+    renderApp('/')
 
     expect(await screen.findByText('Degraded')).toBeInTheDocument()
     expect(screen.getByText('Cannot reach Redis (ConnectionError).')).toBeInTheDocument()
@@ -71,24 +79,14 @@ describe('HealthGrid app shell', () => {
       new ApiError('Cannot reach the HealthGrid API. Is the backend running?', null, 'network_error'),
     )
 
-    renderAt('/')
+    renderApp('/')
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Backend unavailable')
     expect(screen.getByText('Offline')).toBeInTheDocument()
   })
 
-  it.each([
-    ['/patient', 'Patient Portal', 'Planned · Stage 4'],
-    ['/hospital', 'Hospital Portal', 'Planned · Stage 3'],
-    ['/operator', 'Ambulance Operator', 'Planned · Stage 7'],
-  ])('route %s renders the %s placeholder', (path, title, stage) => {
-    renderAt(path)
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(title)
-    expect(screen.getByText(stage)).toBeInTheDocument()
-  })
-
-  it('renders a 404 page for unknown routes', () => {
-    renderAt('/does-not-exist')
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Page not found')
+  it('renders a 404 page for unknown routes', async () => {
+    renderApp('/does-not-exist')
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Page not found')
   })
 })

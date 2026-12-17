@@ -89,7 +89,7 @@ def test_openapi_schema_lists_health_endpoint(client: TestClient) -> None:
 
 
 @pytest.mark.integration
-def test_health_reports_real_postgis_and_redis(client: TestClient) -> None:
+def test_health_reports_real_postgis_and_redis(client: TestClient, test_database: None) -> None:
     response = client.get("/api/health")
     body = response.json()
 

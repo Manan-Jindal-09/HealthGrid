@@ -1,13 +1,16 @@
 # HealthGrid Database Design
 
-> **Status:** planning document. Only migration `0001` (PostGIS extension) exists in
-> Stage 1. Each table below is created by the stage that needs it, through Alembic.
-> Alembic (`backend/alembic/versions/`) is the single source of truth.
+> **Status:** `users` and `patients` are implemented (Stage 2, migration `0002`). Every
+> other table below is still a plan and is created by the stage that needs it, through
+> Alembic. Alembic (`backend/alembic/versions/`) is the single source of truth;
+> `database/schema.sql` is generated from it (`database/generate_schema.py`).
 
 ## 1. Conventions
 
 - PostgreSQL 16 + PostGIS 3.5 (Docker image `postgis/postgis:16-3.5`).
-- Primary keys: `uuid` (generated in Python). Append-only tables use `bigint identity`.
+- Primary keys: `uuid` (generated in Python, with `gen_random_uuid()` as the database
+  default). Append-only tables use `bigint identity`.
+- Emails are `citext` (case-insensitive) with a unique constraint.
 - Timestamps: `timestamptz`; `created_at`, `updated_at` on mutable tables.
 - Soft delete (`deleted_at`) on users, hospitals, departments, specialists, ambulances.
   History and audit tables are append-only, never deleted.
@@ -47,7 +50,9 @@ erDiagram
 
 | Enum | Values |
 |---|---|
-| `user_role` | patient, hospital_admin, ambulance_operator, verification_staff |
+| `user_role` | patient, hospital_admin, ambulance_operator, verification_staff (implemented) |
+| `patient_sex` | female, male, intersex, unknown (implemented) |
+| `blood_group` | A+, A-, B+, B-, AB+, AB-, O+, O- (implemented) |
 | `hospital_type` | government, private |
 | `hospital_verification_status` | pending, verified, rejected, suspended |
 | `resource_type` | general_bed, icu_bed, ventilator, oxygen_support, diagnostic_equipment, emergency_facility, other_equipment |
@@ -58,18 +63,54 @@ erDiagram
 | `ambulance_status` | available, assigned, en_route_to_patient, patient_picked_up, en_route_to_hospital, arrived, out_of_service |
 | `assignment_status` | proposed, accepted, declined, en_route_to_patient, patient_picked_up, en_route_to_hospital, arrived, completed, cancelled |
 
-## 4. Tables (planned)
+## 4. Tables
 
-### users (Stage 2)
-`id uuid PK` · `email citext UNIQUE NOT NULL` · `phone` · `password_hash NOT NULL` · `full_name` ·
-`role user_role NOT NULL` · `hospital_id FK→hospitals NULL` · `is_active` · `last_login_at` ·
-timestamps · `deleted_at`.
-`CHECK ((role = 'hospital_admin') = (hospital_id IS NOT NULL))`.
+### users (implemented, Stage 2)
 
-### patients (Stage 4)
-`id uuid PK` · `user_id FK→users UNIQUE` · `date_of_birth` · `sex` · `blood_group` ·
-`emergency_contact_name` · `emergency_contact_phone` · `notes` (patient-provided) ·
-`default_location geography(Point) NULL`.
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `uuid` PK | default `gen_random_uuid()` |
+| `email` | `citext` NOT NULL | `uq_users_email`; stored lower-case |
+| `phone` | `varchar(32)` NULL | optional |
+| `password_hash` | `varchar(255)` NOT NULL | Argon2id hash; never returned by any API |
+| `full_name` | `varchar(120)` NOT NULL | |
+| `role` | `user_role` NOT NULL | not editable through any self-service API |
+| `hospital_id` | `uuid` NULL | indexed; FK to `hospitals` is added in Stage 3 (see below) |
+| `is_active` | `boolean` NOT NULL default `true` | inactive users cannot sign in or refresh |
+| `is_email_verified` | `boolean` NOT NULL default `false` | stays false until email delivery exists |
+| `token_version` | `integer` NOT NULL default `0` | security stamp; bumped on password change/reset and deactivation |
+| `terms_accepted_at` | `timestamptz` NULL | set at self-registration |
+| `last_login_at` | `timestamptz` NULL | |
+| `deleted_at` | `timestamptz` NULL | soft delete; deleted users cannot sign in |
+| `created_at`, `updated_at` | `timestamptz` NOT NULL default `now()` | |
+
+Constraints: `ck_users_hospital_admin_requires_hospital CHECK ((role = 'hospital_admin') =
+(hospital_id IS NOT NULL))` (a hospital admin must have exactly one hospital, other roles
+none) and `ck_users_token_version_non_negative`.
+
+**Why `hospital_id` has no foreign key yet:** the `hospitals` table belongs to Stage 3 and
+placeholder hospitals are not allowed. Stage 3 adds `fk_users_hospital_id_hospitals` and the
+onboarding transaction that inserts the hospital (status `pending`) and its first
+administrator together, so the CHECK above is satisfied from the first insert. A
+registration always creates a new hospital; it can never attach to an existing one.
+
+### patients (implemented, Stage 2; profile fields used from Stage 4)
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `user_id` | `uuid` NOT NULL | FK → `users.id` `ON DELETE CASCADE`, `uq_patients_user_id` (one profile per user) |
+| `date_of_birth` | `date` NULL | |
+| `sex` | `patient_sex` NULL | |
+| `blood_group` | `blood_group` NULL | |
+| `emergency_contact_name` | `varchar(120)` NULL | |
+| `emergency_contact_phone` | `varchar(32)` NULL | |
+| `default_location` | `geography(Point, 4326)` NULL | GIST index `idx_patients_default_location` |
+| `created_at`, `updated_at` | `timestamptz` | |
+
+The row is created in the same transaction as the patient's `users` row at registration.
+Only the fields a feature needs are collected; all profile fields stay empty until the
+Stage 4 patient profile and location screens use them.
 
 ### hospitals (Stage 3)
 `id uuid PK` · `name` · `registration_number UNIQUE` · `hospital_type` · `address_line` · `city` ·
@@ -161,6 +202,10 @@ COMMIT;
 | Revision | File | Purpose |
 |---|---|---|
 | `0001` | `20261217_0001_enable_postgis.py` | `CREATE EXTENSION IF NOT EXISTS postgis` |
+| `0002` | `20261217_0002_users_and_patients.py` | `citext` extension; enums `user_role`, `patient_sex`, `blood_group`; tables `users`, `patients`; GIST index on `patients.default_location`. Downgrade drops them again (tested up → down → up). |
+
+Session state (refresh-token families, one-time tokens, rate-limit counters) lives in
+Redis, not PostgreSQL. See `docs/architecture.md` §8.4.
 
 ### PostGIS image notes
 

@@ -58,8 +58,51 @@ class Settings(BaseSettings):
     redis_timeout_seconds: float = 2.0
     redis_max_retries: int = 2
 
+    # Every Redis key HealthGrid writes starts with this prefix ("hg:auth:...").
+    # Tests use a different prefix and Redis database so they never touch dev data.
+    redis_key_prefix: str = "hg"
+
     # ---------- Health checks ----------
     health_check_timeout_seconds: float = 1.0
+
+    # ---------- Frontend ----------
+    # Used to build links (operator invitations, password reset in development).
+    frontend_url: str = "http://localhost:5173"
+
+    # ---------- Authentication: tokens ----------
+    access_token_expire_minutes: int = Field(default=15, ge=1, le=60)
+    refresh_token_expire_days: int = Field(default=7, ge=1, le=30)
+    # Absolute lifetime of one login session (a refresh-token family), even if
+    # it keeps being refreshed. After this the user must sign in again.
+    # "Keep me signed in" sessions use the long value; others the short one and a
+    # browser-session cookie (deleted when the browser closes).
+    refresh_session_max_age_days: int = Field(default=30, ge=1, le=90)
+    refresh_session_short_max_age_hours: int = Field(default=12, ge=1, le=72)
+    # Window in which a just-rotated refresh token gets a retryable 409 instead
+    # of being treated as token theft (covers two tabs refreshing at once).
+    refresh_reuse_grace_seconds: int = Field(default=10, ge=0, le=60)
+    jwt_issuer: str = "healthgrid-api"
+    jwt_audience: str = "healthgrid-web"
+
+    # ---------- Authentication: refresh cookie ----------
+    refresh_cookie_name: str = "hg_refresh"
+    # The cookie is only sent to /api/auth/* (refresh and logout), never to other APIs.
+    refresh_cookie_path: str = "/api/auth"
+    refresh_cookie_domain: str | None = None
+    # None = automatic: Secure everywhere except development/test (plain http://localhost).
+    refresh_cookie_secure: bool | None = None
+    refresh_cookie_samesite: Literal["strict", "lax", "none"] = "strict"
+
+    # ---------- Authentication: passwords, reset, invitations ----------
+    password_min_length: int = Field(default=12, ge=8, le=64)
+    password_reset_token_expire_minutes: int = Field(default=15, ge=5, le=60)
+    # Development/test only: return the reset token in the API response because
+    # no email service exists yet. Rejected in staging/production.
+    password_reset_dev_expose_token: bool = False
+    invitation_expire_hours: int = Field(default=72, ge=1, le=336)
+
+    # ---------- Rate limiting ----------
+    rate_limit_enabled: bool = True
 
     @model_validator(mode="after")
     def _forbid_placeholder_secrets_outside_dev(self) -> "Settings":
@@ -70,9 +113,34 @@ class Settings(BaseSettings):
                 raise ValueError("POSTGRES_PASSWORD still has its placeholder value.")
         return self
 
+    @model_validator(mode="after")
+    def _enforce_safe_auth_settings(self) -> "Settings":
+        if self.refresh_cookie_samesite == "none" and not self.refresh_cookie_is_secure:
+            raise ValueError("REFRESH_COOKIE_SAMESITE=none requires a Secure cookie.")
+        if self.environment in ("staging", "production"):
+            if not self.refresh_cookie_is_secure:
+                raise ValueError("The refresh cookie must be Secure outside development/test.")
+            if self.password_reset_dev_expose_token:
+                raise ValueError(
+                    "PASSWORD_RESET_DEV_EXPOSE_TOKEN must be false outside development/test."
+                )
+            if not self.rate_limit_enabled:
+                raise ValueError("Rate limiting cannot be disabled outside development/test.")
+        return self
+
     @property
     def cors_origins(self) -> list[str]:
         return [origin.strip() for origin in self.backend_cors_origins.split(",") if origin.strip()]
+
+    @property
+    def refresh_cookie_is_secure(self) -> bool:
+        if self.refresh_cookie_secure is not None:
+            return self.refresh_cookie_secure
+        return self.environment not in ("development", "test")
+
+    @property
+    def is_dev_like(self) -> bool:
+        return self.environment in ("development", "test")
 
     @property
     def database_url(self) -> URL:

@@ -6,7 +6,9 @@ the ``get_db`` dependency, and the session is always closed afterwards.
 """
 
 from collections.abc import Generator
+from typing import Annotated
 
+from fastapi import Depends
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -32,4 +34,8 @@ def get_db() -> Generator[Session, None, None]:
     try:
         yield db
     finally:
-        db.close()
+        db.close()  # anything not committed is rolled back here
+
+
+# Shorthand for endpoint signatures: ``def endpoint(db: DbSession): ...``
+DbSession = Annotated[Session, Depends(get_db)]

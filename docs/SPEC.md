@@ -479,3 +479,28 @@ The demonstration must use synthetic hospital, patient, and ambulance data. Clea
 13. **Work in small, complete tasks.** Explain → implement → run → test → fix → mark complete → move forward.
 
 Objective: not a prototype of disconnected screens, but a properly integrated, functional, secure and deployable full-stack healthcare coordination platform.
+
+## 12. Implementation Notes (added during development)
+
+These notes record how requirements were realised. They refine the specification without
+changing its scope. Details live in `docs/architecture.md` and `docs/api_documentation.md`.
+
+### Module 1 — Authentication and User Management (Stage 2, complete)
+
+- All suggested APIs exist (`/api/auth/register`, `/login`, `/refresh`, `/logout`, `/me`),
+  plus profile management (`GET/PATCH /api/users/me`, `GET /api/patients/me`), password
+  change, a password-reset workflow and controlled operator onboarding.
+- Access tokens last 15 minutes and are kept in browser memory; refresh tokens last 7 days,
+  live in an HttpOnly cookie, rotate on every use and are tracked in Redis with reuse
+  detection.
+- **Public registration is patient-only.** No one can give themselves a privileged role.
+- **Hospital admin registration is implemented in Stage 3**, together with the hospitals
+  table: one transaction creates a new hospital (pending verification) and its first
+  administrator. Stage 2 does not create placeholder hospitals, and a registration can
+  never claim an existing hospital.
+- **Ambulance operators** join through single-use invitations issued from the command-line
+  tool. Stage 7 links each operator to an approved ambulance registration.
+- **Verification staff** accounts are created only with the command-line tool. They get a
+  limited verification area (`/hospital/verify`), not an admin portal.
+- **Password reset:** no email service is configured yet. In development the reset link is
+  shown on screen and labelled "no email was sent"; this is disabled outside development.

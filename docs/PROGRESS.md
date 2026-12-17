@@ -4,9 +4,12 @@ _Last updated: 2026-12-17_
 
 ## Current position
 
-- **Completed stage:** Stage 1 — Project Foundation ✅
-- **Next stage:** Stage 2 — Authentication and User Management
-- **Next task:** 2.1 — `users` model + Alembic migration, password hashing (explain first, then build)
+- **Completed stages:** Stage 1 — Project Foundation ✅ · Stage 2 — Authentication and User Management ✅
+- **Branch:** `feat/stage-2-auth` (Stage 2 commit), based on `main` (`af0a2ef`, Stage 1)
+- **Next stage:** Stage 3 — Hospital Portal (waiting for the owner's go-ahead)
+- **Next task:** 3.1 — explain, then build the `hospitals` model + migration, the
+  `users.hospital_id` foreign key and the hospital onboarding transaction
+  (`POST /api/hospitals/register`: new hospital + first admin, pending verification)
 
 ## STAGE 1 — PROJECT FOUNDATION ✅
 
@@ -37,28 +40,88 @@ _Last updated: 2026-12-17_
 | Integration | Browser at http://localhost:5173 shows live status from `/api/health` via Vite proxy (PostgreSQL 16.9, PostGIS 3.5.2, Redis 7.4.12) | ✅ |
 | Integration | Degraded state rendered when Redis was stopped; routes `/patient`, `/hospital`, `/operator`, 404 work; mobile layout OK | ✅ |
 
+## STAGE 2 — AUTHENTICATION AND USER MANAGEMENT ✅
+
+- [✓] 2.1 Inspect Part 1 codebase and verify existing services
+- [✓] 2.2 Design authentication and user database models (`users`, `patients`)
+- [✓] 2.3 Alembic migration `0002` (up → down → up tested; `alembic check` clean)
+- [✓] 2.4 Password hashing (Argon2id) and security utilities
+- [✓] 2.5 JWT access tokens (15 min) and verification
+- [✓] 2.6 Redis refresh-token sessions: rotation, reuse detection, revocation
+- [✓] 2.7 Patient registration (user + patient profile in one transaction)
+- [✓] 2.8 Login, refresh and logout APIs (HttpOnly cookie, CSRF checks, rate limits)
+- [✓] 2.9 Current-user and profile APIs
+- [✓] 2.10 RBAC and ownership foundations (permission matrix, dependencies)
+- [✓] 2.11 Password change and password-reset foundation (dev-only token exposure)
+- [✓] 2.12 Authentication integrated into React (`api.ts`, `auth.service.ts`)
+- [✓] 2.13 Login, registration, operator sign-up, password reset and account pages
+- [✓] 2.14 AuthContext and Axios interceptors (single-flight refresh)
+- [✓] 2.15 Protected routes and role redirection
+- [✓] 2.16 Backend and frontend tests
+- [✓] 2.17 Debug and resolve issues (B-6 … B-11)
+- [✓] 2.18 Documentation and tracker updated
+- [✓] 2.19 Git commit on `feat/stage-2-auth`
+
+Deferred by design: `POST /api/auth/register/hospital` → Stage 3. A hospital admin must
+belong to a hospital, the `hospitals` table is a Stage 3 table, and placeholder hospitals
+are not allowed (see `docs/database_design.md`, users table).
+
+### Verified results (2026-12-17)
+
+| Area | Check | Result |
+|---|---|---|
+| Database | Migration `0002` up → down (enums and tables removed) → up; `alembic check` clean; `\d users` shows both CHECK constraints | ✅ |
+| Backend | pytest **140/140** passed (42 unit + 98 integration against `healthgrid_test_db` and Redis DB 1 / `hgtest`); Ruff check + format clean | ✅ |
+| Backend | Concurrency: 16 threads rotating one refresh token → exactly 1 success, 15 conflicts; 6 parallel HTTP refreshes → 1×200, 5×409 | ✅ |
+| Frontend | Vitest **68/68** passed (route guards for all 4 roles, login/registration validation, loading and error states, role redirects, session restore, logout, session expiry, password change and reset, Axios interceptor single-flight/retry/no-loop); oxlint clean; `tsc -b` clean; production build OK | ✅ |
+| E2E (browser) | Patient registers → lands on `/patient/dashboard`; reload restores the session; `document.cookie` empty (HttpOnly) and no Web Storage keys; `/hospital/dashboard` → 403 page | ✅ |
+| E2E (browser) | Sign out → reload of a protected page goes to sign-in; wrong password → generic error; sign in with "keep me signed in" returns to the requested page | ✅ |
+| E2E (browser) | Profile update saved; password change signs out every session with a notice; dev password reset: link labelled "no email was sent", token removed from the address bar, new password works | ✅ |
+| E2E (browser) | Operator invitation from CLI → sign-up → `/operator/dashboard`; the same invitation link is refused afterwards | ✅ |
+| E2E (browser) | Verification staff (CLI) → `/hospital/verify`; `/hospital/dashboard` → 403; mobile layouts of sign-in and hospital onboarding pages OK | ✅ |
+| Live API | Used reset token → 400; old password → 401; no CSRF header / foreign Origin → 403; cookie `HttpOnly; Path=/api/auth; SameSite=strict`; `Cache-Control: no-store`; no `password_hash` in responses; `expires_in` 900 | ✅ |
+| Live API | Rotation changes the cookie; old cookie within 10 s → 409; after 10 s → 401 `refresh_token_reused`, newest cookie and access token then revoked; logout revokes refresh and access tokens | ✅ |
+| Live API | Deactivated account: correct password → 403 `account_inactive`, wrong password → 401 (status not revealed); reactivation works | ✅ |
+
+### Stage 2 definition of done
+
+- [✓] User database model · [✓] Patient profile model · [✓] Migration successful
+- [✓] Password hashing · [✓] JWT authentication · [✓] Access-token expiration
+- [✓] Refresh-token rotation · [✓] Redis session management
+- [✓] Patient registration · [✓] Login · [✓] Logout · [✓] Token refresh
+- [✓] Current-user API · [✓] Profile management · [✓] Password change
+- [✓] Password-reset foundation · [✓] Role-based access control
+- [✓] Protected frontend routes · [✓] React auth context · [✓] Axios interceptors
+- [✓] Backend tests pass · [✓] Frontend tests pass
+- [✓] Documentation updated · [✓] PROGRESS.md updated · [✓] Git commit created
+
 ## Pending
 
-### Stage 2 — Authentication and User Management
-- [ ] 2.1 `users` model + migration, password hashing
-- [ ] 2.2 JWT access tokens + refresh-token rotation (httpOnly cookie, `jti` in Redis)
-- [ ] 2.3 RBAC dependencies (`core/security.py`, `core/permissions.py`)
-- [ ] 2.4 Auth endpoints: register, login, refresh, logout, me
-- [ ] 2.5 Backend tests (unit + integration)
-- [ ] 2.6 Frontend: AuthContext, login/register pages, Axios interceptor, RoleGuard routes
-- [ ] 2.7 End-to-end test and PROGRESS update
+### Stage 3 — Hospital Portal (not started; waiting for confirmation)
+- [ ] 3.1 `hospitals` model + migration; FK `users.hospital_id → hospitals`; hospital onboarding (hospital + first admin in one transaction, pending verification)
+- [ ] 3.2 Verification workflow (`hospital_verifications`, verification staff review queue)
+- [ ] 3.3 Hospital profile management (owner-only)
+- [ ] 3.4 Departments and specialists
+- [ ] 3.5 Resources with consistency constraints, optimistic locking and history
+- [ ] 3.6 Freshness and verification labels
+- [ ] 3.7 Hospital portal UI, tests, docs, commit
 
 ### Later stages
-- [ ] Stage 3 — Hospital Portal
 - [ ] Stage 4 — Patient Portal
 - [ ] Stage 5 — Real-time Infrastructure
 - [ ] Stage 6 — Intelligent Hospital Matching
 - [ ] Stage 7 — Ambulance Coordination
-- [ ] Stage 8 — Testing and Deployment
+- [ ] Stage 8 — Testing and Deployment (includes Content-Security-Policy, proxy headers, email delivery decision)
 
 ### Open items needing the owner
-- [ ] Create an empty GitHub repository and connect it (`git remote add origin …`, `git push -u origin main`).
+- [ ] Create an empty GitHub repository and connect it (`git remote add origin …`, push `main` and `feat/stage-2-auth`).
 - [ ] After the first push, confirm the GitHub Actions CI run passes (written in Stage 1, not yet run on GitHub).
+- [ ] Merge `feat/stage-2-auth` into `main` (pull request or local merge) when satisfied.
+- [ ] Optional: the E2E check left three synthetic accounts in the development database
+  (`asha.verma.e2e@`, `ravi.operator.e2e@`, `vera.staff.e2e@healthgrid.example`) with
+  throwaway passwords that are not recorded anywhere. To use one, set a new password with
+  "Forgot password?" (development reset link); otherwise deactivate them with
+  `app.cli set-active --inactive`.
 
 ## Bugs and fixes log
 
@@ -69,15 +132,26 @@ _Last updated: 2026-12-17_
 | B-3 | 1.7 | `/api/health` took ~47 s to report Redis down (redis-py default retry/backoff) | Single-attempt probe client, 1 s timeout; app client retries limited to 2 with ≤0.5 s backoff | Fixed |
 | B-4 | 1.7 | `localhost` tries IPv6 first on Windows, doubling failure latency | `POSTGRES_HOST`/`REDIS_HOST` default to `127.0.0.1` | Fixed |
 | B-5 | 1.4 | Starlette TestClient deprecation warning with `httpx` | Dev dependency switched to `httpx2` | Fixed |
+| B-6 | 2.16 | Reuse-detection test passed for the wrong reason: setting a cookie added a second `hg_refresh` to the TestClient jar, so the valid token was sent | `use_refresh_cookie()` test helper clears the jar before setting a cookie | Fixed |
+| B-7 | 2.17 | Axios interceptor signed the user out when the request retried after a refresh returned **403** (an ordinary permission error) | Refresh failures and retry failures handled separately; only a rejected refresh (401/403) or a 401 with a brand-new token ends the session | Fixed + tested |
+| B-8 | 2.17 | A network error during refresh threw away the in-memory access token, so later requests could not recover | Token cleared only when the server rejects the session (401/403) | Fixed + tested |
+| B-9 | 2.17 | Sign-out and password change raced `ProtectedRoute`'s redirect; the "password changed" notice could be lost | Session-end notice carried by `AuthContext` and passed by `ProtectedRoute`; sign-out leaves protected pages before clearing the session | Fixed + verified in browser |
+| B-10 | 2.17 | Form errors stayed visible after the user corrected a field | `useFieldErrors` hook clears a field's error on edit (all 6 forms) | Fixed + tested |
+| B-11 | 2.18 | `alembic upgrade head --sql > schema.sql` writes UTF-16 in Windows PowerShell 5.1 | `database/generate_schema.py` writes UTF-8 with the generated-file header | Fixed |
 
 ## Architectural decisions
 
-See `docs/architecture.md` §5 (AD-1 … AD-15). Highlights:
+See `docs/architecture.md` §5 (AD-1 … AD-25) and §8 (authentication). Highlights:
 modular monolith · sync SQLAlchemy 2 + psycopg 3 · Alembic is the schema source ·
-`geography(Point, 4326)` · REST is truth, WS notifies · refresh token in httpOnly cookie + Redis ·
-freshness ≠ verification · non-diagnostic category mapping · system proposes ambulance,
-operator accepts · Python 3.12 pinned · `/api` = v1 with `X-API-Version` header ·
-Vite dev proxy · Redis host port 6380.
+`geography(Point, 4326)` · REST is truth, WS notifies · freshness ≠ verification ·
+non-diagnostic category mapping · system proposes ambulance, operator accepts ·
+Python 3.12 pinned · `/api` = v1 with `X-API-Version` header · Vite dev proxy · Redis host port 6380.
+Stage 2: access JWT 15 min in memory + `sid` session check · refresh JWT 7 days in an
+HttpOnly `SameSite=Strict` cookie, rotated by an atomic Lua script with a 10 s conflict
+window and family revocation on reuse · `token_version` security stamp · CSRF header +
+Origin allow-list · Redis rate limits · patient-only public sign-up, invitation-only
+operators, CLI-only verification staff, hospital admins with their hospital in Stage 3 ·
+hashed one-time tokens in URL fragments · Argon2id.
 
 ## Important configuration
 
@@ -85,10 +159,24 @@ Vite dev proxy · Redis host port 6380.
 |---|---|
 | Root `.env` | Used by Docker Compose and backend (git-ignored). Template: `.env.example` |
 | Database | `healthgrid_db` / user `healthgrid_user` @ 127.0.0.1:5432 |
-| Redis | 127.0.0.1:6380 (container 6379) |
+| Test database | `healthgrid_test_db` (created and migrated automatically by `app/tests/conftest.py`) |
+| Redis | 127.0.0.1:6380 (container 6379); app keys `hg:*` in DB 0; tests `hgtest:*` in DB 1 |
 | Backend | http://127.0.0.1:8000 (`/docs`, `/api/health`) |
 | Frontend | http://localhost:5173 (proxy `/api` → 8000) |
 | Docker volumes | `healthgrid_postgres_data`, `healthgrid_redis_data` |
+
+Authentication settings (`.env`, defaults in `app/core/config.py`):
+
+| Variable | Default | Notes |
+|---|---|---|
+| `SECRET_KEY` | — (required) | Signs JWTs (separate keys per token type are derived from it) |
+| `FRONTEND_URL` | `http://localhost:5173` | Used in invitation/reset links and the Origin allow-list |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | 15 | |
+| `REFRESH_TOKEN_EXPIRE_DAYS` | 7 | Each refresh token; the session is capped at 30 days / 12 hours |
+| `REFRESH_COOKIE_SECURE` | auto | `false` in development/test, `true` otherwise; required in staging/production |
+| `REFRESH_COOKIE_SAMESITE` | `strict` | `none` is only accepted together with `Secure` |
+| `PASSWORD_RESET_DEV_EXPOSE_TOKEN` | `false` | `true` only in development; rejected in staging/production |
+| `RATE_LIMIT_ENABLED` | `true` | Must stay on in staging/production |
 
 ## Commands
 
@@ -101,8 +189,15 @@ docker compose ps
 .\venv\Scripts\python.exe -m uvicorn app.main:app --reload
 .\venv\Scripts\python.exe -m pytest
 .\venv\Scripts\alembic.exe upgrade head
+.\venv\Scripts\python.exe ..\database\generate_schema.py
+.\venv\Scripts\python.exe -m app.cli invite-operator --email crew@example.com
+.\venv\Scripts\python.exe -m app.cli create-verification-staff --email staff@example.com --full-name "Staff Name"
+.\venv\Scripts\python.exe -m app.cli set-active --email someone@example.com --inactive
 
 # frontend/
 npm run dev
 npm test
+npm run lint
+npm run typecheck
+npm run build
 ```

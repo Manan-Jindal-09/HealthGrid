@@ -1,5 +1,5 @@
 import type { HealthResponse } from '../types/health'
-import { apiClient, toApiError } from './apiClient'
+import { apiClient, toApiError } from './api'
 
 /**
  * Calls GET /api/health.

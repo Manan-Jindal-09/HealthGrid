@@ -1,6 +1,6 @@
 import { AxiosError, AxiosHeaders } from 'axios'
 import { describe, expect, it } from 'vitest'
-import { ApiError, toApiError } from './apiClient'
+import { ApiError, toApiError } from './api'
 
 function axiosErrorWithResponse(status: number, data: unknown): AxiosError {
   const config = { headers: new AxiosHeaders() }

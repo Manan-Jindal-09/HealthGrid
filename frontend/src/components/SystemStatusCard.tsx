@@ -1,7 +1,7 @@
 import { Database, RefreshCw, Server, Zap } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useBackendHealth } from '../hooks/useBackendHealth'
-import { API_BASE_URL } from '../services/apiClient'
+import { API_BASE_URL } from '../services/api'
 import type { DependencyHealth } from '../types/health'
 import { Card } from './ui/Card'
 import { StatusBadge, type StatusTone } from './ui/StatusBadge'

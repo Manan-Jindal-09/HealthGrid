@@ -1,14 +1,9 @@
-import { Menu, X } from 'lucide-react'
+import { LogOut, Menu, UserRoundCog, X } from 'lucide-react'
 import { useState } from 'react'
-import { NavLink, Outlet } from 'react-router'
+import { Link, NavLink, Outlet, useNavigate } from 'react-router'
 import { Logo } from '../components/Logo'
-
-const NAV_ITEMS = [
-  { to: '/', label: 'Overview', end: true },
-  { to: '/patient', label: 'Patient Portal', end: false },
-  { to: '/hospital', label: 'Hospital Portal', end: false },
-  { to: '/operator', label: 'Ambulance Operator', end: false },
-] as const
+import { useAuth } from '../hooks/useAuth'
+import { ROLE_HOME, ROLE_LABELS, ROLE_PORTAL_NAME } from '../types/auth'
 
 function navClass({ isActive }: { isActive: boolean }): string {
   return `rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
@@ -16,9 +11,68 @@ function navClass({ isActive }: { isActive: boolean }): string {
   }`
 }
 
-/** Shell shared by every page: skip link, header navigation, footer. */
+/** Shell shared by every app page: skip link, header navigation, footer. */
 export default function AppLayout() {
   const [menuOpen, setMenuOpen] = useState(false)
+  const { user, logout } = useAuth()
+  const navigate = useNavigate()
+  const [signingOut, setSigningOut] = useState(false)
+
+  // Signed-in users see only their own portal; the backend enforces the same rule.
+  const navItems = [
+    { to: '/', label: 'Overview', end: true },
+    ...(user ? [{ to: ROLE_HOME[user.role], label: ROLE_PORTAL_NAME[user.role], end: false }] : []),
+  ]
+
+  async function handleSignOut() {
+    setSigningOut(true)
+    setMenuOpen(false)
+    // Leave any protected page first, so its guard does not also redirect to /login.
+    navigate('/', { replace: true })
+    await logout()
+    setSigningOut(false)
+  }
+
+  const accountActions = user ? (
+    <>
+      <div className="hidden text-right lg:block">
+        <p className="text-sm font-medium leading-tight text-slate-900">{user.full_name}</p>
+        <p className="text-xs text-slate-500">{ROLE_LABELS[user.role]}</p>
+      </div>
+      <NavLink to="/account" className={navClass} onClick={() => setMenuOpen(false)}>
+        <span className="inline-flex items-center gap-1.5">
+          <UserRoundCog className="size-4" aria-hidden="true" />
+          Account
+        </span>
+      </NavLink>
+      <button
+        type="button"
+        onClick={handleSignOut}
+        disabled={signingOut}
+        className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+      >
+        <LogOut className="size-4" aria-hidden="true" />
+        {signingOut ? 'Signing out…' : 'Sign out'}
+      </button>
+    </>
+  ) : (
+    <>
+      <Link
+        to="/login"
+        onClick={() => setMenuOpen(false)}
+        className="rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+      >
+        Sign in
+      </Link>
+      <Link
+        to="/register"
+        onClick={() => setMenuOpen(false)}
+        className="rounded-xl bg-brand-700 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-800"
+      >
+        Create account
+      </Link>
+    </>
+  )
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -30,20 +84,23 @@ export default function AppLayout() {
       </a>
 
       <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/90 backdrop-blur">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
-          <Logo />
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+          <div className="flex items-center gap-6">
+            <Logo />
+            <nav aria-label="Main" className="hidden md:block">
+              <ul className="flex items-center gap-1">
+                {navItems.map((item) => (
+                  <li key={item.to}>
+                    <NavLink to={item.to} end={item.end} className={navClass}>
+                      {item.label}
+                    </NavLink>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          </div>
 
-          <nav aria-label="Main" className="hidden md:block">
-            <ul className="flex items-center gap-1">
-              {NAV_ITEMS.map((item) => (
-                <li key={item.to}>
-                  <NavLink to={item.to} end={item.end} className={navClass}>
-                    {item.label}
-                  </NavLink>
-                </li>
-              ))}
-            </ul>
-          </nav>
+          <div className="hidden items-center gap-2 md:flex">{accountActions}</div>
 
           <button
             type="button"
@@ -60,7 +117,7 @@ export default function AppLayout() {
         {menuOpen && (
           <nav id="mobile-nav" aria-label="Mobile" className="border-t border-slate-200 md:hidden">
             <ul className="mx-auto flex max-w-6xl flex-col gap-1 px-4 py-3">
-              {NAV_ITEMS.map((item) => (
+              {navItems.map((item) => (
                 <li key={item.to}>
                   <NavLink
                     to={item.to}
@@ -73,6 +130,15 @@ export default function AppLayout() {
                 </li>
               ))}
             </ul>
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 border-t border-slate-100 px-4 py-3">
+              {user && (
+                <p className="w-full text-sm text-slate-600">
+                  Signed in as <span className="font-medium text-slate-900">{user.full_name}</span>{' '}
+                  ({ROLE_LABELS[user.role]})
+                </p>
+              )}
+              {accountActions}
+            </div>
           </nav>
         )}
       </header>

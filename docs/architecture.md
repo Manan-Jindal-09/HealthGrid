@@ -9,7 +9,7 @@ backend process sharing one PostgreSQL/PostGIS database and one Redis instance.
 ┌──────────────────────── React + TypeScript SPA (Vite) ────────────────────────┐
 │  Patient Portal        Hospital Portal        Ambulance Operator View          │
 │  /patient/*            /hospital/*            /operator/*  (mobile-first)      │
-│  (role guards arrive in Stage 2)                                               │
+│  route guards per role (Stage 2); the backend enforces the same rules          │
 └──────────┬─────────────────────┬─────────────────────────┬────────────────────┘
            │ REST (Axios, JWT)   │ WebSocket /ws (Stage 5) │ GPS (Stage 7)
            ▼                     ▼                         ▼
@@ -96,6 +96,16 @@ Each module under `backend/app/modules/<name>/` contains:
 | AD-13 | Redis on host port **6380** | A Windows Redis service already uses 6379 on the development machine. |
 | AD-14 | Python 3.12 pinned (`py -3.12`) | Avoid wheel gaps on 3.14. |
 | AD-15 | Health checks use single-attempt clients with 1 s timeouts | redis-py's default retry policy stalled `/api/health` for ~47 s when Redis was down. |
+| AD-16 | Access tokens carry `sid` (the refresh-token family). Every authenticated request checks in Redis that the family is still active | Logout, reuse detection and deactivation take effect immediately instead of after up to 15 minutes. Cost: one Redis read per request. |
+| AD-17 | `users.token_version` "security stamp" in every token; bumped on password change, password reset and deactivation | Invalidates every access and refresh token of a user at once, even if Redis were wiped. |
+| AD-18 | Refresh rotation is one atomic Redis Lua script; a rotated token replayed within 10 s gets `409 refresh_conflict`, after that it is reuse and the whole family is revoked | Two tabs refreshing at the same moment is normal and must not sign the user out; real replay attacks still revoke the session. |
+| AD-19 | CSRF defence for cookie endpoints: `SameSite=Strict` cookie scoped to `Path=/api/auth`, mandatory `X-Requested-With: XMLHttpRequest`, `Origin` allow-list | A cross-site form cannot set custom headers; the cookie is never sent to other API paths. |
+| AD-20 | Rate limits: Redis fixed-window counters per IP, per email and per user (identifiers hashed in key names) | Slows password guessing and sign-up abuse without new infrastructure. |
+| AD-21 | Only patients self-register. Operators join with a single-use invitation; verification staff are created with the CLI; hospital admins are created together with their hospital in Stage 3 | Prevents privilege escalation by sign-up; no placeholder hospitals. |
+| AD-22 | One-time tokens (password reset, invitations) are stored only as SHA-256 hashes in Redis with a TTL, consumed atomically, and delivered in URL fragments (`#token=`) | A database/Redis leak does not reveal usable tokens; fragments never reach server logs. |
+| AD-23 | No email service yet: in development the reset link is returned in the response and labelled "no email was sent"; settings validation forbids this outside development/test | Honest about delivery; the workflow is testable now and email can be plugged in later. |
+| AD-24 | Argon2id password hashing (argon2-cffi defaults) with transparent rehash at login | Memory-hard modern default; parameters can be raised without a migration. |
+| AD-25 | Frontend: access token in a module variable (never Web Storage); single-flight refresh; a 401 triggers one refresh and one retry; route guards are UX only | Reload restores the session from the HttpOnly cookie; parallel 401s never trip reuse detection. |
 
 ## 6. Request flow (Stage 1)
 
@@ -118,7 +128,113 @@ Modules raise `AppError` subclasses (`NotFoundError`, `ConflictError`,
 `PermissionDeniedError`) from `app/core/exceptions.py`. Unexpected exceptions are logged
 server-side and returned as `internal_error` without internals.
 
-## 8. Interoperability (future)
+## 8. Authentication and authorization (Stage 2)
+
+### 8.1 Roles and onboarding
+
+| Role | How the account is created | Home route |
+|---|---|---|
+| `patient` | Public sign-up `POST /api/auth/register` (patient profile row created in the same transaction) | `/patient/dashboard` |
+| `hospital_admin` | Stage 3: created together with a new hospital record, then approved by verification staff. Never self-assigned; can never claim an existing hospital | `/hospital/dashboard` |
+| `ambulance_operator` | Single-use invitation (`python -m app.cli invite-operator`), then `POST /api/auth/register/ambulance-operator` | `/operator/dashboard` |
+| `verification_staff` | CLI only (`python -m app.cli create-verification-staff`); no public sign-up | `/hospital/verify` |
+
+### 8.2 Tokens
+
+| | Access token | Refresh token |
+|---|---|---|
+| Format | JWT HS256 (key derived from `SECRET_KEY`, separate from the refresh key) | JWT HS256 (own derived key) |
+| Lifetime | 15 minutes | 7 days, rotated on every use; whole session capped at 30 days ("keep me signed in") or 12 hours |
+| Claims | `sub, role, ver, sid, jti, iat, exp, typ=access, iss, aud` | `sub, fam, jti, ver, iat, exp, typ=refresh` |
+| Stored | Browser memory only (`services/api.ts`) | `hg_refresh` cookie: `HttpOnly; SameSite=Strict; Path=/api/auth`; `Secure` outside development. Persistent cookie only with "keep me signed in" |
+| Server state | none (checked: signature, expiry, `ver`, active family) | Redis: family + current `jti` |
+
+### 8.3 Session lifecycle
+
+```
+login ──► start_session(): new family F, refresh jti J1 ──► Set-Cookie hg_refresh=RT(F,J1)
+          access token AT(sid=F)
+
+API call with AT ──► verify JWT ──► Redis: family F active? ──► DB: user active, token_version matches
+
+POST /auth/refresh with RT(F,J1)          (atomic Lua script)
+   J1 is current            ──► J1 = rotated, J2 = current ──► new AT + Set-Cookie RT(F,J2)
+   J1 rotated < 10 s ago    ──► 409 refresh_conflict (another tab won the race; retry once)
+   J1 rotated ≥ 10 s ago    ──► REUSE: family F revoked ──► 401 refresh_token_reused
+   family revoked / expired ──► 401 session_revoked / refresh_token_expired, cookie cleared
+
+logout / password change / reset / deactivation ──► family (or all families) revoked
+```
+
+### 8.4 Redis layout (prefix `hg`, tests use `hgtest` on Redis DB 1)
+
+| Key | Type | Content | Expiry |
+|---|---|---|---|
+| `hg:auth:family:{family_id}` | hash | `user_id, status, current_jti, remember, created_at_ms, absolute_expires_at_ms` | absolute session lifetime |
+| `hg:auth:refresh:{jti}` | hash | `user_id, family_id, status (active/rotated), issued_at_ms, expires_at_ms, rotated_at_ms` | refresh-token lifetime |
+| `hg:auth:user-families:{user_id}` | set | family ids (used by "sign out everywhere") | 30 days, renewed at each login |
+| `hg:auth:ott:{purpose}:{sha256(token)}` | hash | one-time token payload (reset: `user_id, token_version`; invitation: `email, role`) | 15 min (reset) / 72 h (invitation) |
+| `hg:auth:ott:{purpose}:subject:{sha256(subject)}` | string | pointer to the newest token for that user/email; issuing a new token deletes the old one | same as the token |
+| `hg:ratelimit:{scope}:{sha256}` | string | attempt counter | window length |
+
+Refresh tokens and one-time tokens are never stored in plain text. Passwords are stored only
+as Argon2id hashes in PostgreSQL.
+
+### 8.5 Authorization (two layers, both on the backend)
+
+1. **Role / permission**: `require_role(...)` or `require_permission(...)`, checked against
+   the matrix in `app/core/permissions.py` (`ROLE_PERMISSIONS`). `GET /api/auth/me` returns
+   the caller's permission list so the UI can adapt.
+2. **Ownership**: `require_hospital_ownership(hospital_id, user)` (and, from Stage 7, the
+   operator's own ambulance). A hospital admin holds `resource:manage_own` only for the one
+   hospital in `users.hospital_id`.
+
+| Permission group | patient | hospital_admin | ambulance_operator | verification_staff |
+|---|:-:|:-:|:-:|:-:|
+| Own account: profile, password | ✓ | ✓ | ✓ | ✓ |
+| Patient profile, emergencies, ambulance request | ✓ | | | |
+| Hospital search, public resource view | ✓ | ✓ | | ✓ |
+| Manage own hospital, departments, specialists, resources | | ✓ (own) | | |
+| Read/respond to emergencies sent to own hospital | | ✓ (own) | | |
+| Own ambulance status, GPS, assignments | | | ✓ (own) | |
+| Review hospital registrations and resource verification | | | | ✓ |
+
+Frontend route guards (`ProtectedRoute`, `RoleGuard`, `GuestOnlyRoute`) mirror these rules
+for usability only; hiding a page is never the security boundary.
+
+### 8.6 Frontend flow
+
+```
+App start ──► AuthProvider: POST /auth/refresh (cookie) ──► GET /auth/me ──► authenticated
+                                └─ 401 ──► unauthenticated (visitor)
+Axios request interceptor ──► Authorization: Bearer <in-memory token>, X-Requested-With
+Axios response interceptor on 401 (not for /auth/login|refresh|logout|register):
+   one shared refresh (single flight) ──► retry the request once
+   refresh rejected (401/403) ──► session-expired handler ──► /login with a notice
+```
+
+### 8.7 Security limitations (known and accepted for now)
+
+- **XSS** can still act as the user while the page is open (it can call the API with the
+  in-memory token), although it cannot steal the refresh cookie. A Content-Security-Policy
+  is planned for deployment (Stage 8).
+- **SameSite is per site, not per origin.** Other `localhost` ports count as same-site in
+  development. The custom header and `Origin` allow-list cover this; in production serve
+  the SPA and API from one site.
+- **Registration reveals whether an email exists** (`409 email_already_registered`) for
+  usability; it is rate-limited. Login and password reset never reveal it.
+- **10-second grace window:** a stolen refresh token replayed within 10 s of a legitimate
+  rotation gets `409` instead of triggering reuse detection.
+- **Redis is required for authentication** (fail closed): if Redis is down, auth endpoints
+  return `503` and authenticated requests fail; if Redis data is lost, everyone is signed out.
+- **Rate limiting by IP** uses the socket peer address. Behind a reverse proxy, run uvicorn
+  with `--proxy-headers --forwarded-allow-ips=<proxy>`. Per-email login limits can be used
+  to lock someone out for 15 minutes (trade-off against password guessing).
+- **No email delivery, email verification or MFA yet.** `is_email_verified` stays `false`;
+  password reset tokens are only shown in development.
+- **Changing `SECRET_KEY` signs everyone out** (all JWTs become invalid).
+
+## 9. Interoperability (future)
 
 Tables keep `external_id` columns so hospitals, departments, specialists and resources
 can later map to HL7 FHIR `Organization`, `HealthcareService`, `PractitionerRole` and

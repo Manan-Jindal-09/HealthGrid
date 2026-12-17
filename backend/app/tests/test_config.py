@@ -36,3 +36,34 @@ def test_short_secret_key_is_rejected() -> None:
 def test_placeholder_secrets_are_rejected_in_production() -> None:
     with pytest.raises(ValidationError):
         make_settings(environment="production", secret_key="change-me-" + "x" * 40)
+
+
+PRODUCTION_SAFE = {
+    "environment": "production",
+    "password_reset_dev_expose_token": False,
+    "rate_limit_enabled": True,
+}
+
+
+def test_safe_production_settings_are_accepted_and_cookie_is_secure() -> None:
+    settings = make_settings(**PRODUCTION_SAFE)
+    assert settings.refresh_cookie_is_secure is True
+    assert make_settings(environment="development").refresh_cookie_is_secure is False
+
+
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        ({"password_reset_dev_expose_token": True}, "PASSWORD_RESET_DEV_EXPOSE_TOKEN"),
+        ({"rate_limit_enabled": False}, "Rate limiting"),
+        ({"refresh_cookie_secure": False}, "must be Secure"),
+    ],
+)
+def test_unsafe_auth_settings_are_rejected_in_production(override: dict, message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        make_settings(**{**PRODUCTION_SAFE, **override})
+
+
+def test_samesite_none_requires_a_secure_cookie() -> None:
+    with pytest.raises(ValidationError, match="requires a Secure cookie"):
+        make_settings(environment="development", refresh_cookie_samesite="none")

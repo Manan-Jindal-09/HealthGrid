@@ -54,10 +54,11 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
-        allow_credentials=True,  # refresh token travels in an httpOnly cookie (Stage 2)
+        allow_credentials=True,  # the refresh token travels in an HttpOnly cookie
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type"],
-        expose_headers=["X-API-Version"],
+        # X-Requested-With is the anti-CSRF header required by login/refresh/logout.
+        allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
+        expose_headers=["X-API-Version", "Retry-After"],
     )
 
     @app.middleware("http")
