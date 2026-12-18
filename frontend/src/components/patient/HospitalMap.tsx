@@ -1,3 +1,4 @@
+import { MAP_ATTRIBUTION, MAP_TILE_URL } from '../../utils/map'
 import 'leaflet/dist/leaflet.css'
 import { CircleMarker, MapContainer, Popup, TileLayer, Tooltip } from 'react-leaflet'
 import type { HospitalDiscoveryItem } from '../../types/hospital'
@@ -29,8 +30,8 @@ export function HospitalMap({ hospitals, patient, selectedId, onSelect }: Hospit
       className="h-[28rem] w-full rounded-2xl border border-slate-200"
     >
       <TileLayer
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        attribution={MAP_ATTRIBUTION}
+        url={MAP_TILE_URL}
       />
       {patient && (
         <CircleMarker

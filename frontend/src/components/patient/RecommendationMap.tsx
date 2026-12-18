@@ -1,3 +1,4 @@
+import { MAP_ATTRIBUTION, MAP_TILE_URL } from '../../utils/map'
 import 'leaflet/dist/leaflet.css'
 import { CircleMarker, MapContainer, Popup, TileLayer, Tooltip } from 'react-leaflet'
 import type { Recommendation } from '../../types/matching'
@@ -23,8 +24,8 @@ export function RecommendationMap({ origin, recommendations, selectedId, onSelec
       className="h-80 w-full rounded-2xl border border-slate-200 lg:h-[28rem]"
     >
       <TileLayer
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        attribution={MAP_ATTRIBUTION}
+        url={MAP_TILE_URL}
       />
       <CircleMarker
         center={[origin.latitude, origin.longitude]}

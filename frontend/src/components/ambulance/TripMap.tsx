@@ -1,3 +1,4 @@
+import { MAP_ATTRIBUTION, MAP_TILE_URL } from '../../utils/map'
 import 'leaflet/dist/leaflet.css'
 import { CircleMarker, MapContainer, Polyline, TileLayer, Tooltip } from 'react-leaflet'
 import type { GeoPoint, LastLocation } from '../../types/ambulance'
@@ -34,8 +35,8 @@ export function TripMap({
   return (
     <MapContainer center={centre} zoom={13} scrollWheelZoom={false} className="h-80 w-full rounded-2xl border border-slate-200 sm:h-96">
       <TileLayer
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        attribution={MAP_ATTRIBUTION}
+        url={MAP_TILE_URL}
       />
       {route.length > 1 && <Polyline positions={route} pathOptions={{ color: '#1d4ed8', weight: 4, opacity: 0.7 }} />}
       {trail.length > 1 && (

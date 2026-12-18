@@ -42,6 +42,14 @@ describe('HealthGrid app shell', () => {
     expect(screen.getByText(/redis 7\.4\.5/)).toBeInTheDocument()
   })
 
+  it('marks every delivered portal and capability as available, none as planned', async () => {
+    vi.spyOn(healthService, 'fetchHealth').mockResolvedValue(HEALTHY)
+    renderApp('/')
+    expect(await screen.findByText('All systems operational')).toBeInTheDocument()
+    expect(screen.queryByText(/Planned · Stage/)).not.toBeInTheDocument()
+    expect(screen.getAllByText('Available').length).toBeGreaterThanOrEqual(3)
+  })
+
   it('offers sign-in and registration to visitors', async () => {
     vi.spyOn(healthService, 'fetchHealth').mockResolvedValue(HEALTHY)
     renderApp('/')

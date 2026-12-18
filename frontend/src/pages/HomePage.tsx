@@ -85,7 +85,7 @@ const CAPABILITIES: { icon: ReactNode; title: string; text: string; stage: numbe
   {
     icon: <Route className="size-5" aria-hidden="true" />,
     title: 'Routing & ETA',
-    text: 'OSRM routes and travel times for ambulance coordination.',
+    text: 'Road routes and travel times when an OSRM server is configured; straight-line distance (no ETA) otherwise.',
     stage: 7,
   },
   {
