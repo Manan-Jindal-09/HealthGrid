@@ -99,6 +99,25 @@ at the same time.
 Without an OSRM server (`OSRM_BASE_URL` empty), distances are straight-line and no travel time
 is shown. This is intentional: HealthGrid never invents an ETA.
 
+### Nearby hospitals (Part 10)
+
+1. **Patient**: *Nearby hospitals*. Allow the location prompt, or *Enter manually*
+   `18.5204`, `73.8567` (Pune centre), radius 10 km.
+2. The list shows the synthetic partners (green, "HealthGrid verified partner",
+   hospital-reported availability) and two synthetic discovered hospitals ("Kothrud
+   Community Hospital" and "Baner Road Hospital", labelled *synthetic, not on HealthGrid*,
+   "Resource availability unknown"). The synthetic map record of Riverside is linked to the
+   partner, so Riverside is listed once.
+3. With `HOSPITAL_DISCOVERY_ENABLED=true` and internet access, the backend also loads real
+   OpenStreetMap hospitals for the area in the background. The banner says "Looking for
+   hospitals in public map data…" and the list updates by itself, usually within a minute.
+   Without internet or with discovery disabled, the page still works with partners and the
+   synthetic records.
+4. Open a discovered hospital: public data and its source only, unknown fields shown as
+   "Not recorded", no request button.
+5. **Verification staff**: *Verification → Possible duplicates* (empty unless a map record
+   resembles a registered hospital).
+
 ## 3. Reset the demo
 
 The demo lives in your local development database. To start completely fresh, **delete the

@@ -200,7 +200,24 @@ tag stays on the host.
    tables and columns the newer migration added, so prefer the restore.
 3. Check `/api/health/ready`, sign in, and look at a hospital and a request.
 
-## 11. Still provider-specific (not done here)
+## 11. Automatic hospital discovery (Part 10)
+
+The backend calls the OpenStreetMap Overpass API (`OVERPASS_API_URL`) from the `egress`
+network. Nothing changes in nginx or the CSP: the browser never calls Overpass.
+
+- Defaults use the public `overpass-api.de` instance. That is fine for demos and low
+  traffic. It is slow (20–60 s per area) and has a usage policy. For real traffic,
+  self-host Overpass or import an OSM extract and set `OVERPASS_API_URL`.
+- Refreshes run in background threads of the backend (`HOSPITAL_DISCOVERY_BACKGROUND_REFRESH`).
+  Patients get stored data immediately. Areas are reused for `HOSPITAL_DISCOVERY_CACHE_TTL`
+  (1 day by default).
+- To run without the external provider, set `HOSPITAL_DISCOVERY_ENABLED=false`. Partners are
+  still listed.
+- Discovered data is stored in `discovered_hospitals` (migration 0008) and is included in
+  backups. It is public facility data, not patient data.
+- See docs/HOSPITAL_DISCOVERY.md and docs/HOSPITAL_DATA_SOURCES.md (licence and attribution).
+
+## 12. Still provider-specific (not done here)
 
 - Create the VM or host, harden SSH, configure the firewall (80/443 only), and set up
   unattended security updates.

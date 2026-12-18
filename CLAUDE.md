@@ -102,7 +102,9 @@ Read these before any change:
 - Never log request descriptions, symptoms or medical notes (ids only). Medical details go
   to a hospital only through the consent snapshot.
 - Patient location: request browser location only from a user action, round to 3 decimals
-  for searches (`approximate()`), never persist unless the patient saves it.
+  for searches (`approximate()`), never persist unless the patient saves it. Exception
+  (owner decision, Part 10): the Nearby hospitals page asks once on opening unless the
+  browser permission is already denied.
 - No automatic matching, ranking or triage here (Stage 6 owns matching).
 
 ## Real-time rules (Stage 5)
@@ -208,6 +210,28 @@ Read these before any change:
   tables or formulas change only with `ALGORITHM_VERSION`; update
   docs/MATCHING_ALGORITHM.md and `matching/sensitivity.py` tests. A missing dimension
   value must never raise a score.
+
+## Hospital discovery rules (Part 10)
+
+- External hospitals live only in `discovered_hospitals` (`modules/discovery/`); never write
+  external data into `hospitals`. Unique `(source, external_id)`; OSM ids keep their type
+  (`osm:node|way|relation:<id>`). Synthetic records use `source = synthetic` + `is_simulated`.
+- Overpass is called only by `discovery/overpass.py`, only with tile centres from
+  `discovery/cache.py` (never a patient's point), never from React, and never inside a
+  request when `HOSPITAL_DISCOVERY_BACKGROUND_REFRESH` is on. Tests never reach the real
+  service (stub server; `conftest.py` disables discovery by default).
+- Never claim fresh data unless a refresh succeeded; fall back to stored data as `stale`.
+  Never invent names, contact details, resources, ratings or ETAs; unknown stays `None`.
+- A discovered hospital is never "verified", never has known resources, and can never
+  receive a HealthGrid request. `discovery_status` (participation) and `data_quality`
+  (record completeness) stay separate.
+- Linking only through `discovery/linking.py` + `deduplication.decide`: automatic only for
+  identical normalised names within 150 m; anything uncertain is `possible_duplicate` for
+  verification staff. Never show a pending hospital's name through a candidate link.
+- Matching never scores discovered hospitals (`nearby_not_on_healthgrid` list, no contact
+  details stored). The discovery sort uses `matching/discovery_mode.py` (distance + listed
+  emergency only, unknown scores 0).
+- Keep the OpenStreetMap/ODbL attribution on every discovery response and screen.
 
 ## Frontend conventions (`frontend/`)
 

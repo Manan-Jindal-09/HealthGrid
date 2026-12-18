@@ -206,3 +206,43 @@ Run the tests with:
   its age; it does not show its accuracy.
 - All demo hospitals are synthetic (`is_simulated`). There are no real hospital
   integrations.
+
+## 10. Discovered hospitals and the discovery mode (Part 10)
+
+Part 10 lists hospitals found in OpenStreetMap that never registered with HealthGrid
+(docs/HOSPITAL_DISCOVERY.md). They have **no resource data**. The weights, score tables and
+`ALGORITHM_VERSION` (1.1) of the matching engine are unchanged.
+
+**Emergency matching** (`POST /api/matching/recommendations`):
+- Partners are filtered, scored and ranked exactly as before.
+- Discovered hospitals are **not** passed through the engine. Its resource hard filters
+  could only mark them "missing", which would be misleading. A score built without resources
+  would compare them on different dimensions than partners.
+- Instead, the result has a separate `nearby_not_on_healthgrid` list: nearest first,
+  unscored, not selectable, with no contact details stored in the run. It is explained as
+  "resource availability unknown, cannot receive a request through HealthGrid".
+- A discovered hospital therefore never appears as eligible and never gets an availability
+  score. Missing data never raises anything.
+
+**Discovery page, "sort by suitability"** (`matching/discovery_mode.py`, `discovery-1`):
+
+```
+suitability = (w_distance × distance_score + w_emergency × emergency_score) / (w_distance + w_emergency)
+```
+
+- `distance_score` is the engine's formula (§3).
+- `emergency_score` is 100 when emergency services are listed (a partner's profile, or the
+  external `emergency=yes` tag), otherwise 0. **Unknown scores 0**, like the 1.1 missing-data
+  rule.
+- Only these two dimensions are known for *every* hospital. Using them alone means a
+  discovered hospital is neither rewarded nor silently penalised for resource data it cannot
+  have. Partners show their hospital-reported availability *beside* the score, not inside it.
+- With the default weights (25 and 5), distance dominates. A listed emergency department
+  moves a hospital ahead of a slightly nearer one with no or unknown emergency information.
+- Every item carries a plain-language explanation, including "Bed, ICU and other resource
+  availability is not part of this score."
+- Tests: `test_discovery_mode_never_rewards_unknown_data`,
+  `test_suitability_sort_uses_distance_and_listed_emergency_only`,
+  `test_matching_lists_unregistered_hospitals_separately`.
+
+This mode orders a list; it is not a recommendation and has no clinical validation.

@@ -160,6 +160,10 @@ Each module under `backend/app/modules/<name>/` contains:
 | AD-76 | Central `audit_logs` written in the caller's transaction (`audit.record`); only failed logins, logout and token reuse use their own transaction | A rolled-back change never leaves a success event; failed attempts are still recorded (docs/AUDIT_LOGGING.md). |
 | AD-77 | `audit_logs.actor_user_id` has no foreign key; `hospital_ids uuid[]` (GIN) scopes hospital reads; append-only trigger | History survives account deletion; one event can concern several hospitals (destination changes); database-level protection against application mistakes, not against a database owner. |
 | AD-78 | Matching weights must add up to 100; a missing distance scores 0 when others have one (algorithm 1.1); `config_version` = version + hash of weights and tables | One documented normalisation rule; missing data never helps; every stored run says which rules scored it (docs/MATCHING_ALGORITHM.md). |
+| AD-79 | External discovered hospitals live in their own table (`discovered_hospitals`, unique `source` + `external_id`), linked to `hospitals` only when identity is clear | Registration stays the gate for operations, not for being found; external data never mixes into verified records (docs/HOSPITAL_DISCOVERY.md). |
+| AD-80 | Overpass is called with area tile centres, refreshed in background threads, cached per tile in Redis, stored in PostGIS as the long-term cache | The patient's point never leaves HealthGrid; the slow public provider never blocks a request; outages fall back to stored data labelled stale. |
+| AD-81 | Deduplication is conservative: automatic link only for identical normalised names within 150 m; similar names within 500 m go to verification staff | A wrong merge is worse than a duplicate (docs/HOSPITAL_DEDUPLICATION.md). |
+| AD-82 | Discovered hospitals are not scored by the matching engine; matching lists them separately, and the discovery page uses a two-dimension mode (distance, listed emergency) | No resource data must never look like confirmed or scored availability (docs/MATCHING_ALGORITHM.md §10). |
 
 ## 6. Runtime and deployment view (Stage 8)
 
@@ -248,3 +252,17 @@ own request); a permission alone never grants access to another tenant's data.
 | `verification:hospital_review` |  |  |  | ✔ |
 | `verification:resource_review` |  |  |  | ✔ |
 | `audit:read_verification` |  |  |  | ✔ |
+
+## 9. Part 10: automatic hospital discovery
+
+```
+patient browser (rounded point) --> GET /api/discovery/hospitals/nearby
+  discovery.service: refresh_area (Redis tile cache, lock, budget)
+      --background thread--> Overpass (tile centre only) --> normalization --> upsert discovered_hospitals
+                                                         --> linking (dedup vs hospitals) --> audit_logs
+  PostGIS: approved hospitals + discovered_hospitals within radius --> merge (one listing per facility)
+  matching.discovery_mode (optional sort) --> OSRM shortlist (optional) --> response with provider status
+```
+
+No new permissions: searching uses `hospital:search`, link review uses
+`verification:hospital_review` (matrix in §8.5 unchanged).

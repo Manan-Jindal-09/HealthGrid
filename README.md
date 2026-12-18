@@ -34,6 +34,7 @@ crews coordinate pickups and hospital arrivals with live GPS tracking.
 | ✅ Ambulance fleet, explicit dispatch, operator accept/reject, trip state machine, live GPS tracking, route and ETA (OSRM or straight-line fallback) | 7 |
 | ✅ Production readiness: liveness/readiness probes, request ids and JSON logs, production Docker stack (nginx, non-root, internal data network), backups, CI pipeline, demo seed, security/performance reviews — verified locally, not deployed publicly | 8 |
 | ✅ Ambulance destination-change workflow (request → proposed hospital approves), centralized append-only audit log with role-scoped activity pages, matching algorithm review (weights validated, config version, synthetic sensitivity analysis) | 9 |
+| ✅ Automatic nearby hospital discovery from OpenStreetMap (no registration needed to be found), conservative deduplication with registered hospitals, partner vs. discovered labelling, background refresh with stale fallback | 10 |
 
 ## Two-portal architecture
 
@@ -280,6 +281,22 @@ Rerun with `--refresh` to reset their quantities and update times.
 
 Details: [docs/ambulance-coordination.md](docs/ambulance-coordination.md).
 
+### Nearby hospital discovery (Part 10)
+
+- *Patient Portal → Nearby hospitals* shows HealthGrid verified partners **and** hospitals
+  found in OpenStreetMap that never registered. The page asks for your location once on
+  opening; you can also enter coordinates or click the map. Radius 5/10/25/50 km, name
+  search, facility filter, sort by distance or suitability.
+- Discovered hospitals are labelled "Not registered with HealthGrid" and "Resource
+  availability unknown", and they cannot receive requests. Partners keep all their
+  operational features.
+- The backend asks the Overpass API in the background (only area tile centres are sent) and
+  caches areas for a day. If the provider is down, stored data is shown and marked stale.
+- Verification staff review possible duplicates under *Verification → Possible duplicates*.
+- Details: [docs/HOSPITAL_DISCOVERY.md](docs/HOSPITAL_DISCOVERY.md),
+  [docs/HOSPITAL_DEDUPLICATION.md](docs/HOSPITAL_DEDUPLICATION.md),
+  [docs/HOSPITAL_DATA_SOURCES.md](docs/HOSPITAL_DATA_SOURCES.md).
+
 ### Destination changes, audit log and matching review (Stage 9)
 
 - **Destination change:** during a trip the patient, the crew or the dispatching hospital
@@ -415,6 +432,7 @@ updates, rollback), [docs/DATABASE_BACKUP_AND_RECOVERY.md](docs/DATABASE_BACKUP_
 7. ✅ Ambulance coordination (fleet, dispatch, live GPS tracking, route/ETA)
 8. ✅ Production readiness (tests, CI pipeline, Docker deployment, backups, docs). A public deployment is still pending.
 9. ✅ Final feature completion (destination changes, audit log, matching review)
+10. ✅ Automatic nearby hospital discovery (OpenStreetMap), deduplication, discovery ranking
 
 Progress is tracked in [docs/PROGRESS.md](docs/PROGRESS.md).
 

@@ -4,12 +4,12 @@ _Last updated: 2026-12-18_
 
 ## Current position
 
-- **Completed stages:** Stage 1 ✅ · Stage 2 ✅ · Stage 3 ✅ · Stage 4 ✅ · Stage 5 ✅ · Stage 6 ✅ · Stage 7 ✅ · Stage 8 — Production readiness ✅ (verified locally; not deployed) · Stage 9 — Final feature completion ✅
+- **Completed stages:** Stage 1 ✅ · Stage 2 ✅ · Stage 3 ✅ · Stage 4 ✅ · Stage 5 ✅ · Stage 6 ✅ · Stage 7 ✅ · Stage 8 — Production readiness ✅ (verified locally; not deployed) · Stage 9 — Final feature completion ✅ · Part 10 — Automatic hospital discovery ✅ (local)
 - **Branches (stacked, none merged into `main` yet):** `main` (`af0a2ef`) ←
   `feat/stage-2-auth` (`e37434a`) ← `feat/stage-3-hospitals` (`7716b5c`) ←
   `feat/stage-4-patient-portal` (`10e555a`) ← `feat/stage-5-realtime` (`b163a9d`) ←
   `feat/stage-6-matching` (`489ad58`) ← `feat/stage-7-ambulance` (`6f64ccc`) ←
-  `feat/part-8-production-readiness` (Stage 8 commits) ← `feat/part-9-final-completion` (Stage 9 commits)
+  `feat/part-8-production-readiness` (Stage 8 commits) ← `feat/part-9-final-completion` (Stage 9 commits) ← `feat/part-10-hospital-discovery` (Part 10 commits)
 - **Next:** owner decisions (push to GitHub, first CI run, deployment target, audit retention period, matching weights review with qualified personnel). Nothing is deployed; no external action without approval.
 
 ## STAGE 1 — PROJECT FOUNDATION ✅
@@ -303,6 +303,32 @@ see the open items.
 | Backup / restore (PowerShell) | restored into a new database at revision 0007; audit row count equal; trigger present |
 | Browser check (dev servers on a disposable database) | second admin approved a synthetic destination change; patient trip page shows the new destination, history and both changes; hospital Activity log scoped to its hospital |
 
+## PART 10 — AUTOMATIC NEARBY HOSPITAL DISCOVERY ✅ (local)
+
+- [✓] 10.1 Audit and plan: `docs/PART_10_IMPLEMENTATION_PLAN.md`
+- [✓] 10.2 `discovered_hospitals` (migration 0008): unique source + external id, GiST location, link to `hospitals`
+- [✓] 10.3 Overpass client (tile centres only, timeout, retries with backoff, User-Agent), normalisation (node/way/relation), Redis tile cache, single flight, upstream budget, background refresh, stale fallback
+- [✓] 10.4 Conservative deduplication and linking (auto ≤ 150 m identical names; possible duplicates for staff), hooks on hospital registration/profile changes, audit events
+- [✓] 10.5 `GET /api/discovery/hospitals/nearby`, detail, staff link review and dispute endpoints; partners always kept within the result limit
+- [✓] 10.6 Matching: `nearby_not_on_healthgrid` (unscored); discovery suitability mode (`discovery-1`)
+- [✓] 10.7 Frontend: Nearby hospitals page (auto location prompt, manual, map click, radius, name, facility, emergency, sort, provider banner, legend), discovered hospital page, matching section, Possible duplicates page
+- [✓] 10.8 Demo seed: synthetic discovered hospitals (two unlinked, one linked to the demo partner)
+- [✓] 10.9 Regression, production stack, live Overpass check, docs
+- [ ] 10.10 Push / merge / deploy — owner approval needed
+
+### Verified results (2026-12-19)
+
+| Check | Result |
+|---|---|
+| Backend `ruff check` / `ruff format --check` | All checks passed / 157 files formatted |
+| Migration 0008 (disposable `hg_mig10`) | 0007 + Part 9 demo data → 0008 (hospitals preserved), downgrade (types dropped), re-upgrade, `alembic check` clean |
+| Backend `pytest` | **565 passed**, 0 failed, 0 skipped (16 min 9 s): 536 earlier + 29 discovery. An earlier full run had 1 failure (B-50), fixed and rerun |
+| Frontend lint / typecheck / build | clean / clean / succeeded |
+| Frontend `npm test` | 178 passed (22 files) |
+| Live Overpass (dev, Pune centre, public coordinates) | background refresh stored 454 OSM hospitals for the tile; 226 within 5 km shown next to 3 synthetic partners; detail page of an OSM `way` |
+| Production stack | images rebuilt; `migrate` ran 0007 → 0008; healthy; discovery via nginx: 422 bad radius, 401 anonymous, first answer 0.06 s `refreshing`, then `cached` with 226 hospitals; no coordinates in backend or nginx logs |
+| Backup / restore (PowerShell) | revision 0008; 454 discovered records in both |
+
 ## Pending
 
 ### Later stages
@@ -381,6 +407,9 @@ see the open items.
 | B-45 | 9.2 | Generic `ARRAY` type on `audit_logs.hospital_ids` raised `NotImplementedError` for `.contains()` | PostgreSQL dialect `ARRAY` | Fixed + tested |
 | B-46 | 9.7 | Destination options and trip brief showed "0 km": distance measured from a loaded WKB element, bound as `geometry` (planar degrees) | `geography` points from the coordinate properties | Fixed + regression test |
 | B-47 | 9.7 | Trip page repeated the "no road route" message twice | Kept the API note and the Retry button only | Fixed |
+| B-48 | 10.9 | Public Overpass needed 41-52 s per area; a synchronous refresh blocked the patient's request past the 8 s client timeout | Refresh moved to background threads; `refreshing` status; the page reloads every 5 s | Fixed + tested |
+| B-49 | 10.9 | Result limit (nearest 100 of 229) dropped all verified partners in central Pune | `_limit` always keeps partners | Fixed + regression test |
+| B-50 | 10.9 | `test_open_connection_closes_when_session_is_revoked` failed once in the full run: with `WS_SESSION_CHECK_SECONDS=0`, `elapsed > 0` was false within one Windows clock tick (~15.6 ms), so the session check was skipped | `>=` (a threshold of 0 checks every message) | Fixed (Stage 5 code) |
 
 ## Architectural decisions
 

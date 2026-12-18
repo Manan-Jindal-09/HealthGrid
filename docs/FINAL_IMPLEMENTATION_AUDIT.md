@@ -1,4 +1,4 @@
-# Final implementation audit (Stage 8, updated in Stage 9)
+# Final implementation audit (Stage 8, updated in Stages 9 and 10)
 
 Audit date: 2026-12-18. Branch `feat/part-8-production-readiness`, based on `6f64ccc`
 (Stage 7). Method:
@@ -85,3 +85,15 @@ Bug found during the Stage 9 browser check: the destination options and trip bri
 measured the distance from a loaded WKB element, which PostGIS received as `geometry` and
 answered in planar degrees (shown as "0 km"). Fixed by building `geography` points from
 the coordinate properties; regression test `test_distances_are_geodesic_metres`.
+
+## 6. Part 10 update (2026-12-19, branch `feat/part-10-hospital-discovery`)
+
+| Item | Before | Now | Status |
+|---|---|---|---|
+| Patient hospital discovery | Approved, registered hospitals only ("No approved hospitals in this area" outside the synthetic Pune data) | Partners + hospitals discovered in OpenStreetMap (Overpass), labelled by HealthGrid participation, resources unknown for non-partners | Complete and verified (29 API tests, 12 UI tests, live and prod-stack checks) |
+| Deduplication | — | Conservative auto-link, staff review of possible duplicates, one listing per facility | Complete and verified |
+| Matching | Partners only | Unchanged scoring; unscored `nearby_not_on_healthgrid`; discovery suitability mode | Complete and verified |
+| External provider | None (OSRM optional) | Overpass with tile cache, background refresh, stale fallback | Live integration verified against the public instance (slow: 41-52 s per area) |
+
+Not built: city/PIN-code search (no geocoder), self-hosted Overpass.
+

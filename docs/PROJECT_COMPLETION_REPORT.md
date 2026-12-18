@@ -1,6 +1,6 @@
-# HealthGrid: project completion report (Stages 8 and 9)
+# HealthGrid: project completion report (Stages 8, 9 and 10)
 
-Date: 2026-12-18 · Branch: `feat/part-9-final-completion` (based on `cb8b0b1`, Stage 8).
+Date: 2026-12-19 · Branch: `feat/part-10-hospital-discovery` (based on `a481926`, Part 9).
 This report states what was **observed**. Nothing here is a claim of a public deployment,
 of a GitHub CI run, or of a penetration test. None of those has happened.
 
@@ -31,6 +31,7 @@ Per-module detail: [FINAL_IMPLEMENTATION_AUDIT.md](FINAL_IMPLEMENTATION_AUDIT.md
 | 7 | Ambulance coordination and GPS tracking | Complete and verified (destination change added in Stage 9) |
 | 8 | Production readiness | Implemented and verified locally; not deployed |
 | 9 | Destination changes, audit log, matching review | Complete and verified locally |
+| 10 | Automatic nearby hospital discovery (OpenStreetMap), deduplication, discovery ranking | Complete and verified locally; live Overpass integration verified |
 
 ## 3. Stage 8 changes
 
@@ -83,7 +84,39 @@ Per-module detail: [FINAL_IMPLEMENTATION_AUDIT.md](FINAL_IMPLEMENTATION_AUDIT.md
 
 ## 4. Test results (actual runs, 2026-12-18)
 
-### Stage 9 (current)
+### Part 10 (current)
+
+| Test category | Total | Passed | Failed | Skipped |
+|---|---:|---:|---:|---:|
+| Backend (pytest, all suites) | 565 | 565 | 0 | 0 |
+| Frontend (Vitest, 22 files) | 178 | 178 | 0 | 0 |
+| Integration (API journeys 1-6 in `test_discovery.py`, also counted in Backend) | 6 | 6 | 0 | 0 |
+| E2E: production stack discovery smoke | 7 | 7 | 0 | 0 |
+| E2E: browser (dev build, live Overpass) | 4 | 4 | 0 | 0 |
+
+Journeys:
+1. `test_patient_discovers_hospitals_that_never_registered`
+2. `test_radius_filter_and_name_search`
+3. `test_discovered_detail_shows_public_data_only`
+4. `test_registration_links_existing_record_and_approval_merges_it`
+5. `test_provider_error_retries_then_serves_stale_data`
+6. `test_matching_lists_unregistered_hospitals_separately`
+
+Production smoke:
+- migrate 0007→0008, healthy
+- 422 bad radius, 401 anonymous
+- `refreshing` in 0.06 s, then `cached` with 226 hospitals
+- detail endpoint
+- no coordinates in logs
+- backup/restore at 0008
+
+Browser checks:
+- auto location prompt / denied message
+- manual search with live refresh
+- partners kept in the limited list
+- discovered detail page
+
+### Stage 9
 
 | Test category | Total | Passed | Failed | Skipped |
 |---|---:|---:|---:|---:|

@@ -60,6 +60,7 @@ external, write-once storage or hash chaining, which is not implemented.
 | Matching | `matching.run_generated` (config version and counts) | same as the stored run |
 | Ambulance | `ambulance.dispatched`, `ambulance.assignment_status_changed`, `ambulance.tracking_started` (first accepted fix), `ambulance.tracking_stopped`, `ambulance.destination_updated` | same |
 | Destination changes | `destination_change.requested`, `.approved`, `.rejected`, `.cancelled`, `.superseded` | same |
+| Discovered hospitals (Part 10) | `discovery.hospital_linked` (system), `discovery.possible_duplicate` (system), `discovery.link_confirmed`, `discovery.link_dismissed`, `discovery.record_disputed` (verification staff); scoped to the registered hospital; readable by verification staff | same |
 
 Not recorded:
 - individual GPS fixes (only tracking start and stop)
