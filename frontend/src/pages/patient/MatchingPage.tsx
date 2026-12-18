@@ -411,6 +411,33 @@ export default function MatchingPage() {
             </details>
           )}
 
+          {(shown.nearby_not_on_healthgrid?.length ?? 0) > 0 && (
+            <section aria-labelledby="unregistered-heading" className="space-y-2 rounded-2xl border border-slate-200 bg-white p-4">
+              <h2 id="unregistered-heading" className="font-semibold text-slate-900">
+                Nearby hospitals not on HealthGrid ({shown.nearby_not_on_healthgrid?.length})
+              </h2>
+              <p className="text-sm text-slate-600">
+                Found in OpenStreetMap. They are not scored: their bed and equipment availability is unknown, and
+                HealthGrid cannot send them your request. Call them or emergency services directly.
+              </p>
+              <ul className="space-y-1 text-sm">
+                {shown.nearby_not_on_healthgrid?.map((h) => (
+                  <li key={h.discovered_id}>
+                    <Link to={`/patient/discovered-hospitals/${h.discovered_id}`} className="font-medium text-brand-700 hover:underline">
+                      {h.name ?? 'Name not recorded in the source'}
+                    </Link>
+                    <span className="text-slate-500">
+                      {h.distance_km !== null && ` · ${h.distance_km} km`}
+                      {h.emergency === 'yes' ? ' · emergency services listed' : h.emergency === 'no' ? ' · no emergency department listed' : ''}
+                      {h.is_simulated && ' · synthetic'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {shown.discovery && <p className="text-xs text-slate-500">{shown.discovery.attribution}</p>}
+            </section>
+          )}
+
           <Card className="p-4">
             <h2 className="text-sm font-semibold text-slate-900">Limitations</h2>
             <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-600">

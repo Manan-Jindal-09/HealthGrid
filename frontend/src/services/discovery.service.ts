@@ -5,6 +5,7 @@ import type {
   PublicDepartment,
   PublicSpecialist,
 } from '../types/hospital'
+import type { DiscoveredDetail, LinkCandidate, NearbyQuery, NearbyResponse } from '../types/discovery'
 import type { ResourcePublic } from '../types/resource'
 import { apiClient } from './api'
 import { cleanParams, unwrap } from './request'
@@ -36,4 +37,30 @@ export function getPublicSpecialists(id: string, page = 1): Promise<Page<PublicS
 
 export function getPublicResources(id: string): Promise<ResourcePublic[]> {
   return unwrap(apiClient.get<ResourcePublic[]>(`/hospitals/${id}/resources`))
+}
+
+// ---------- Part 10: automatic discovery (partners + hospitals from public map data) ----------
+
+/** Partners and discovered hospitals near a point. Coordinates are rounded by the caller. */
+export function discoverNearby(query: NearbyQuery): Promise<NearbyResponse> {
+  return unwrap(apiClient.get<NearbyResponse>('/discovery/hospitals/nearby', { params: cleanParams({ ...query }) }))
+}
+
+export function getDiscoveredHospital(
+  id: string,
+  location?: { latitude: number; longitude: number },
+): Promise<DiscoveredDetail> {
+  return unwrap(apiClient.get<DiscoveredDetail>(`/discovery/hospitals/${id}`, { params: location ?? {} }))
+}
+
+export function listLinkReviews(): Promise<LinkCandidate[]> {
+  return unwrap(apiClient.get<LinkCandidate[]>('/discovery/link-reviews'))
+}
+
+export function decideLinkReview(id: string, decision: 'link' | 'keep_separate'): Promise<void> {
+  return unwrap(apiClient.post<void>(`/discovery/link-reviews/${id}`, { decision }))
+}
+
+export function setDiscoveredDisputed(id: string, disputed: boolean): Promise<void> {
+  return unwrap(apiClient.post<void>(`/discovery/hospitals/${id}/dispute`, { disputed }))
 }

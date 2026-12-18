@@ -97,7 +97,7 @@ export default function PatientDashboardPage() {
 
       <section aria-label="Quick actions" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <QuickAction to="/patient/hospitals" icon={<Building2 className="size-5" aria-hidden="true" />} label="Find hospitals" />
-        <QuickAction to="/patient/map" icon={<Map className="size-5" aria-hidden="true" />} label="Hospital map" />
+        <QuickAction to="/patient/map" icon={<Map className="size-5" aria-hidden="true" />} label="Nearby hospitals" />
         <QuickAction to="/patient/requests" icon={<ClipboardList className="size-5" aria-hidden="true" />} label="My requests" />
         <QuickAction to="/patient/profile" icon={<UserRound className="size-5" aria-hidden="true" />} label="Edit profile" />
       </section>

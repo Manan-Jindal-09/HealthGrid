@@ -56,6 +56,11 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'destination_change.rejected': 'Destination change rejected',
   'destination_change.cancelled': 'Destination change withdrawn',
   'destination_change.superseded': 'Destination change closed automatically',
+  'discovery.hospital_linked': 'Map record linked automatically',
+  'discovery.possible_duplicate': 'Possible duplicate flagged',
+  'discovery.link_confirmed': 'Duplicate confirmed and linked',
+  'discovery.link_dismissed': 'Records kept separate',
+  'discovery.record_disputed': 'Map record dispute changed',
 }
 
 export const HOSPITAL_AUDIT_FILTERS = [
@@ -75,4 +80,7 @@ export const VERIFICATION_AUDIT_FILTERS = [
   'hospital.verification_reviewed',
   'resource.verification_requested',
   'resource.verification_reviewed',
+  'discovery.possible_duplicate',
+  'discovery.link_confirmed',
+  'discovery.link_dismissed',
 ]

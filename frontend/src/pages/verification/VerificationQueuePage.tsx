@@ -165,12 +165,20 @@ export default function VerificationQueuePage() {
         title="Verification"
         description="Review hospital registrations and resource capacity. Decisions are recorded with your name; you cannot edit hospital data."
         actions={
-          <Link
-            to="/verification/activity"
-            className="inline-flex items-center rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            Verification activity
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              to="/verification/duplicates"
+              className="inline-flex items-center rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Possible duplicates
+            </Link>
+            <Link
+              to="/verification/activity"
+              className="inline-flex items-center rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Verification activity
+            </Link>
+          </div>
         }
       />
       <div role="tablist" aria-label="Verification queues" className="mb-5 inline-flex gap-1 rounded-xl border border-slate-200 bg-white p-1">

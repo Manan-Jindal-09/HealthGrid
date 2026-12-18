@@ -141,4 +141,22 @@ export interface MatchingResult {
   candidates_considered: number
   routing: { provider: 'osrm' | null; available: boolean; note: string }
   limitations: string[]
+  /** Part 10: nearby hospitals that are not on HealthGrid (unscored). Absent in older runs. */
+  nearby_not_on_healthgrid?: UnregisteredNearby[]
+  discovery?: { status: string; refreshed_at: string | null; message: string; attribution: string } | null
+}
+
+export interface UnregisteredNearby {
+  discovered_id: string
+  name: string | null
+  city: string | null
+  address: string | null
+  latitude: number
+  longitude: number
+  distance_km: number | null
+  emergency: 'yes' | 'no' | 'unknown'
+  discovery_status: string
+  source: string
+  external_id: string
+  is_simulated: boolean
 }

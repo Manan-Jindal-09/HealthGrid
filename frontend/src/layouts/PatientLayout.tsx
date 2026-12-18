@@ -9,7 +9,7 @@ const NAV: PortalNavItem[] = [
   { to: '/patient/emergency/new', label: 'New emergency request', icon: Siren, highlight: true },
   { to: '/patient/requests', label: 'My requests', icon: ClipboardList },
   { to: '/patient/hospitals', label: 'Find hospitals', icon: Building2 },
-  { to: '/patient/map', label: 'Hospital map', icon: Map },
+  { to: '/patient/map', label: 'Nearby hospitals', icon: Map },
   { to: '/patient/profile', label: 'My profile', icon: UserRound },
 ]
 

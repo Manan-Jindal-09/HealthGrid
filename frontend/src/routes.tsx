@@ -70,6 +70,10 @@ export const routes: RouteObject[] = [
                   },
                   { path: 'map', lazy: lazyPage(() => import('./pages/patient/HospitalMapPage')) },
                   {
+                    path: 'discovered-hospitals/:recordId',
+                    lazy: lazyPage(() => import('./pages/patient/DiscoveredHospitalPage')),
+                  },
+                  {
                     path: 'emergency/new',
                     lazy: lazyPage(() => import('./pages/patient/EmergencyRequestNewPage')),
                   },
@@ -145,6 +149,7 @@ export const routes: RouteObject[] = [
             children: [
               { index: true, lazy: lazyPage(() => import('./pages/verification/VerificationQueuePage')) },
               { path: 'activity', lazy: lazyPage(() => import('./pages/verification/VerificationActivityPage')) },
+              { path: 'duplicates', lazy: lazyPage(() => import('./pages/verification/DuplicateReviewPage')) },
               {
                 path: 'hospitals/:hospitalId',
                 lazy: lazyPage(() => import('./pages/verification/HospitalReviewPage')),
