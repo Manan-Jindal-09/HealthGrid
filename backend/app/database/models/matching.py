@@ -29,6 +29,9 @@ class HospitalMatchingRun(UUIDPrimaryKeyMixin, Base):
     )
     patient_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("patients.id"), nullable=False)
     algorithm_version: Mapped[str] = mapped_column(String(16), nullable=False)
+    # Algorithm version plus a hash of the weights and parameters in force (Stage 9).
+    # NULL for runs recorded before the column existed.
+    config_version: Mapped[str | None] = mapped_column(String(32))
     criteria: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     result: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     eligible_count: Mapped[int] = mapped_column(SmallInteger, nullable=False)

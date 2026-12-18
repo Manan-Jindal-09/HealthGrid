@@ -40,6 +40,8 @@ from app.database.models import (
     TrackingMode,
     User,
 )
+from app.modules.audit import service as audit
+from app.modules.audit.actions import AuditAction
 from app.modules.auth.service import REGISTER_LIMIT_PER_IP
 from app.modules.hospitals.schemas import (
     IDENTITY_FIELDS,
@@ -160,6 +162,17 @@ def register_hospital(
                 new_status=HospitalVerificationStatus.PENDING,
             )
         )
+        audit.record(
+            db,
+            AuditAction.HOSPITAL_REGISTERED,
+            actor=admin,
+            resource_type="hospital",
+            resource_id=hospital.id,
+            hospital_ids=(hospital.id,),
+            description=f"Hospital '{hospital.name}' registered with its first administrator.",
+            metadata={"hospital_type": hospital.hospital_type.value, "status": "pending"},
+            with_client=True,
+        )
         db.commit()
     except IntegrityError as exc:  # a parallel registration won the race
         db.rollback()
@@ -267,6 +280,18 @@ def update_own_hospital(db: Session, user: User, data: HospitalUpdateRequest) ->
         hospital.location = point(float(latitude), float(longitude))  # type: ignore[arg-type]
     for field, value in changes.items():
         setattr(hospital, field, value)
+    changed = sorted(set(changes) | ({"location"} if latitude is not None else set()))
+    audit.record(
+        db,
+        AuditAction.HOSPITAL_PROFILE_UPDATED,
+        actor=user,
+        resource_type="hospital",
+        resource_id=hospital.id,
+        hospital_ids=(hospital.id,),
+        description="Hospital profile updated.",
+        # Field names only: contact details and coordinates stay out of the audit log.
+        metadata={"fields": changed},
+    )
     db.commit()
     db.refresh(hospital)  # reload computed latitude/longitude
     logger.info("Hospital profile updated hospital_id=%s by user_id=%s", hospital.id, user.id)
@@ -296,6 +321,16 @@ def resubmit_own_hospital(db: Session, user: User, data: ResubmitRequest) -> Hos
             new_status=HospitalVerificationStatus.PENDING,
             review_notes=data.note,
         )
+    )
+    audit.record(
+        db,
+        AuditAction.HOSPITAL_RESUBMITTED,
+        actor=user,
+        resource_type="hospital",
+        resource_id=hospital.id,
+        hospital_ids=(hospital.id,),
+        description="Hospital registration resubmitted for verification.",
+        metadata={"previous_status": previous.value, "status": "pending"},
     )
     db.commit()
     db.refresh(hospital)

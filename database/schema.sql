@@ -598,5 +598,94 @@ CREATE TRIGGER trg_ambulance_assignment_history_append_only BEFORE UPDATE OR DEL
 
 UPDATE alembic_version SET version_num='0006' WHERE alembic_version.version_num = '0005';
 
+-- Running upgrade 0006 -> 0007
+
+CREATE TYPE destination_change_status AS ENUM ('pending', 'approved', 'rejected', 'cancelled', 'superseded');
+
+ALTER TABLE ambulance_assignments ADD COLUMN destination_hospital_id UUID;
+
+ALTER TABLE ambulance_assignments ADD COLUMN destination_changed_at TIMESTAMP WITH TIME ZONE;
+
+UPDATE ambulance_assignments SET destination_hospital_id = hospital_id;
+
+ALTER TABLE ambulance_assignments ALTER COLUMN destination_hospital_id SET NOT NULL;
+
+ALTER TABLE ambulance_assignments ADD CONSTRAINT fk_ambulance_assignments_destination_hospital_id_hospitals FOREIGN KEY(destination_hospital_id) REFERENCES hospitals (id);
+
+CREATE INDEX ix_ambulance_assignments_destination_hospital_id ON ambulance_assignments (destination_hospital_id);
+
+CREATE TABLE destination_change_requests (
+    id UUID DEFAULT gen_random_uuid() NOT NULL, 
+    assignment_id UUID NOT NULL, 
+    emergency_request_id UUID NOT NULL, 
+    current_hospital_id UUID NOT NULL, 
+    proposed_hospital_id UUID NOT NULL, 
+    requested_by UUID NOT NULL, 
+    requester_role user_role NOT NULL, 
+    reason TEXT NOT NULL, 
+    status destination_change_status DEFAULT 'pending' NOT NULL, 
+    reviewed_by UUID, 
+    reviewer_role user_role, 
+    review_reason TEXT, 
+    requested_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    reviewed_at TIMESTAMP WITH TIME ZONE, 
+    version INTEGER DEFAULT '1' NOT NULL, 
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    CONSTRAINT pk_destination_change_requests PRIMARY KEY (id), 
+    CONSTRAINT ck_destination_change_requests_destination_actually_changes CHECK (proposed_hospital_id <> current_hospital_id), 
+    CONSTRAINT ck_destination_change_requests_rejection_has_reason CHECK (status <> 'rejected' OR review_reason IS NOT NULL), 
+    CONSTRAINT ck_destination_change_requests_review_has_time CHECK (status NOT IN ('approved', 'rejected') OR reviewed_at IS NOT NULL), 
+    CONSTRAINT ck_destination_change_requests_version_positive CHECK (version >= 1), 
+    CONSTRAINT fk_destination_change_requests_assignment_id_ambulance__6c83 FOREIGN KEY(assignment_id) REFERENCES ambulance_assignments (id), 
+    CONSTRAINT fk_destination_change_requests_emergency_request_id_eme_679f FOREIGN KEY(emergency_request_id) REFERENCES emergency_requests (id), 
+    CONSTRAINT fk_destination_change_requests_current_hospital_id_hospitals FOREIGN KEY(current_hospital_id) REFERENCES hospitals (id), 
+    CONSTRAINT fk_destination_change_requests_proposed_hospital_id_hospitals FOREIGN KEY(proposed_hospital_id) REFERENCES hospitals (id), 
+    CONSTRAINT fk_destination_change_requests_requested_by_users FOREIGN KEY(requested_by) REFERENCES users (id), 
+    CONSTRAINT fk_destination_change_requests_reviewed_by_users FOREIGN KEY(reviewed_by) REFERENCES users (id)
+);
+
+CREATE INDEX ix_destination_change_requests_assignment ON destination_change_requests (assignment_id, requested_at);
+
+CREATE INDEX ix_destination_change_requests_proposed_hospital_id ON destination_change_requests (proposed_hospital_id);
+
+CREATE UNIQUE INDEX uq_destination_change_requests_pending ON destination_change_requests (assignment_id) WHERE status = 'pending';
+
+CREATE TABLE audit_logs (
+    id BIGINT GENERATED ALWAYS AS IDENTITY, 
+    actor_user_id UUID, 
+    actor_role user_role, 
+    action VARCHAR(64) NOT NULL, 
+    resource_type VARCHAR(40) NOT NULL, 
+    resource_id VARCHAR(64), 
+    hospital_ids UUID[] DEFAULT '{}' NOT NULL, 
+    outcome VARCHAR(16) DEFAULT 'success' NOT NULL, 
+    description TEXT NOT NULL, 
+    metadata JSONB DEFAULT '{}'::jsonb NOT NULL, 
+    request_id VARCHAR(64), 
+    ip_address INET, 
+    user_agent VARCHAR(200), 
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    CONSTRAINT pk_audit_logs PRIMARY KEY (id)
+);
+
+CREATE INDEX ix_audit_logs_created_at ON audit_logs (created_at);
+
+CREATE INDEX ix_audit_logs_actor_created ON audit_logs (actor_user_id, created_at);
+
+CREATE INDEX ix_audit_logs_action_created ON audit_logs (action, created_at);
+
+CREATE INDEX ix_audit_logs_resource ON audit_logs (resource_type, resource_id);
+
+CREATE INDEX ix_audit_logs_request_id ON audit_logs (request_id);
+
+CREATE INDEX ix_audit_logs_hospital_ids ON audit_logs USING gin (hospital_ids);
+
+CREATE TRIGGER trg_audit_logs_append_only BEFORE UPDATE OR DELETE ON audit_logs FOR EACH ROW EXECUTE FUNCTION reject_audit_modification();
+
+ALTER TABLE hospital_matching_runs ADD COLUMN config_version VARCHAR(32);
+
+UPDATE alembic_version SET version_num='0007' WHERE alembic_version.version_num = '0006';
+
 COMMIT;
 

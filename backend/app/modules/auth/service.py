@@ -36,6 +36,8 @@ from app.core.security import (
     verify_password_against_dummy,
 )
 from app.database.models import AmbulanceOperator, Patient, User
+from app.modules.audit import service as audit
+from app.modules.audit.actions import AuditAction, AuditOutcome
 from app.modules.auth import one_time_tokens, sessions
 from app.modules.auth.one_time_tokens import IssuedToken, TokenPurpose
 from app.modules.auth.schemas import (
@@ -156,6 +158,21 @@ def register_patient(db: Session, data: PatientRegisterRequest, *, client_ip: st
         terms_accepted_at=_now(),
     )
     user.patient = Patient()  # same transaction: both rows are saved, or neither
+    db.add(user)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise _email_conflict() from exc
+    audit.record(
+        db,
+        AuditAction.PATIENT_REGISTERED,
+        actor=user,
+        resource_type="user",
+        resource_id=user.id,
+        description="Patient account registered.",
+        with_client=True,
+    )
     user = _commit_new_user(db, user)
     logger.info("Patient registered user_id=%s", user.id)
     return user
@@ -239,6 +256,16 @@ def register_operator(db: Session, data: OperatorRegisterRequest, *, client_ip: 
             user_id=user.id, hospital_id=uuid.UUID(hospital_id) if hospital_id else None
         )
     )
+    audit.record(
+        db,
+        AuditAction.OPERATOR_REGISTERED,
+        actor=user,
+        resource_type="user",
+        resource_id=user.id,
+        hospital_ids=(uuid.UUID(hospital_id),) if hospital_id else (),
+        description="Ambulance operator account created from an invitation.",
+        with_client=True,
+    )
     user = _commit_new_user(db, user)
     logger.info("Ambulance operator registered from invitation user_id=%s", user.id)
     return user
@@ -256,6 +283,19 @@ def create_verification_staff(db: Session, *, email: str, full_name: str, passwo
         role=UserRole.VERIFICATION_STAFF,
         is_email_verified=True,
     )
+    db.add(user)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise _email_conflict() from exc
+    audit.record(
+        db,
+        AuditAction.VERIFICATION_STAFF_CREATED,
+        resource_type="user",
+        resource_id=user.id,
+        description="Verification staff account created with the management CLI.",
+    )
     return _commit_new_user(db, user)
 
 
@@ -268,6 +308,21 @@ def _invalid_credentials() -> UnauthorizedError:
     return UnauthorizedError("Incorrect email or password.", code="invalid_credentials")
 
 
+def _audit_failed_login(email: str, user: User | None, cause: str) -> None:
+    """Own transaction: the failed attempt is recorded although the request fails. The
+    e-mail address is stored only as a short one-way fingerprint."""
+    audit.record_separately(
+        AuditAction.LOGIN_FAILED,
+        resource_type="user",
+        resource_id=user.id if user else None,
+        actor_user_id=user.id if user else None,
+        actor_role=user.role if user else None,
+        outcome=AuditOutcome.FAILURE,
+        description="Sign-in failed.",
+        metadata={"cause": cause, "account_fingerprint": audit.account_fingerprint(email)},
+    )
+
+
 def login(db: Session, data: LoginRequest, *, client_ip: str) -> AuthResult:
     _limit("login:ip", client_ip, LOGIN_LIMIT_PER_IP)
     _limit("login:email", data.email, LOGIN_LIMIT_PER_EMAIL)
@@ -275,11 +330,14 @@ def login(db: Session, data: LoginRequest, *, client_ip: str) -> AuthResult:
     user = db.scalar(select(User).where(User.email == data.email, User.deleted_at.is_(None)))
     if user is None:
         verify_password_against_dummy(data.password)  # same timing as a wrong password
+        _audit_failed_login(data.email, None, "unknown_account")
         raise _invalid_credentials()
     if not verify_password(data.password, user.password_hash):
+        _audit_failed_login(data.email, user, "wrong_password")
         raise _invalid_credentials()
     # Revealed only after the correct password was given.
     if not user.is_active:
+        _audit_failed_login(data.email, user, "account_inactive")
         raise PermissionDeniedError(
             "This account has been deactivated. Contact HealthGrid support.",
             code="account_inactive",
@@ -289,6 +347,17 @@ def login(db: Session, data: LoginRequest, *, client_ip: str) -> AuthResult:
 
     refresh = sessions.start_session(user.id, remember=data.remember_me)
     user.last_login_at = _now()
+    audit.record(
+        db,
+        AuditAction.LOGIN_SUCCEEDED,
+        actor=user,
+        resource_type="user",
+        resource_id=user.id,
+        hospital_ids=(user.hospital_id,),
+        description="Signed in.",
+        metadata={"remember_me": data.remember_me},
+        with_client=True,
+    )
     db.commit()
     logger.info("Login succeeded user_id=%s role=%s", user.id, user.role.value)
     return _issue_tokens(user, refresh)
@@ -339,6 +408,14 @@ def refresh_session(db: Session, refresh_token: str | None, *, client_ip: str) -
             )
         case RotationOutcome.REUSE:
             logger.warning("Refresh-token reuse detected; session revoked user_id=%s", user.id)
+            audit.record_separately(
+                AuditAction.REFRESH_TOKEN_REUSED,
+                resource_type="session",
+                actor_user_id=user.id,
+                actor_role=user.role,
+                outcome=AuditOutcome.FAILURE,
+                description="A refresh token was used twice; the session was signed out.",
+            )
             raise UnauthorizedError(
                 "For your security this session was signed out. Please sign in again.",
                 code="refresh_token_reused",
@@ -366,6 +443,12 @@ def logout(refresh_token: str | None) -> None:
         return
     sessions.revoke_family(claims.family_id, user_id=claims.user_id, reason="logout")
     logger.info("Logout user_id=%s", claims.user_id)
+    audit.record_separately(
+        AuditAction.LOGOUT,
+        resource_type="session",
+        actor_user_id=claims.user_id,
+        description="Signed out.",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -381,6 +464,15 @@ def change_password(db: Session, user: User, data: ChangePasswordRequest) -> Non
         raise AppError("The current password is incorrect.", code="invalid_current_password")
     user.password_hash = hash_password(data.new_password)
     user.token_version += 1  # invalidates every access and refresh token immediately
+    audit.record(
+        db,
+        AuditAction.PASSWORD_CHANGED,
+        actor=user,
+        resource_type="user",
+        resource_id=user.id,
+        description="Password changed; all sessions were signed out.",
+        with_client=True,
+    )
     db.commit()
     _revoke_all_sessions_best_effort(user.id, reason="password_changed")
     logger.info("Password changed user_id=%s", user.id)
@@ -461,6 +553,15 @@ def confirm_password_reset(
         raise invalid
     user.password_hash = hash_password(data.new_password)
     user.token_version += 1
+    audit.record(
+        db,
+        AuditAction.PASSWORD_RESET_COMPLETED,
+        actor=user,
+        resource_type="user",
+        resource_id=user.id,
+        description="Password reset completed; all sessions were signed out.",
+        with_client=True,
+    )
     db.commit()
     _revoke_all_sessions_best_effort(user.id, reason="password_reset")
     logger.info("Password reset completed user_id=%s", user.id)
@@ -476,6 +577,15 @@ def set_user_active(db: Session, *, email: str, active: bool) -> User:
     if user is None:
         raise AppError("No account with this email.", code="user_not_found")
     user.is_active = active
+    audit.record(
+        db,
+        AuditAction.ACCOUNT_ACTIVATED if active else AuditAction.ACCOUNT_DEACTIVATED,
+        resource_type="user",
+        resource_id=user.id,
+        hospital_ids=(user.hospital_id,),
+        description=("Account activated" if active else "Account deactivated")
+        + " with the management CLI.",
+    )
     if not active:
         user.token_version += 1  # sign the user out everywhere, immediately
     db.commit()

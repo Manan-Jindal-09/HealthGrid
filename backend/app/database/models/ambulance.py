@@ -14,6 +14,11 @@ Assignment state machine (enforced in ``app/modules/ambulances/assignments.py``)
     pending_operator_acceptance --reject (reason)--> rejected
     pending .. arrived_at_pickup --cancel (reason)--> cancelled
 
+Destination (Stage 9): ``hospital_id`` is the dispatching hospital, which owns the
+ambulance and the trip. ``destination_hospital_id`` is where the ambulance is going; it
+starts equal to ``hospital_id`` and changes only through an approved
+``destination_change_requests`` row (``app/modules/ambulances/destinations.py``).
+
 Location: ``ambulances.current_location`` keeps only the latest accepted GPS fix;
 ``ambulance_location_history`` keeps a thinned trail per assignment, deleted after a
 retention period (``LOCATION_HISTORY_RETENTION_DAYS``). Locations are recorded only
@@ -117,6 +122,14 @@ TRACKING_STATUSES = frozenset(
     }
 )
 _ACTIVE_SQL = "status NOT IN ('rejected', 'completed', 'cancelled')"
+
+
+class DestinationChangeStatus(StrEnum):
+    PENDING = "pending"  # waiting for the proposed hospital's review
+    APPROVED = "approved"  # destination changed
+    REJECTED = "rejected"  # by the proposed hospital or the dispatching hospital
+    CANCELLED = "cancelled"  # withdrawn by the requester
+    SUPERSEDED = "superseded"  # trip closed or destination changed meanwhile
 
 
 def _enum(enum_class: type[StrEnum], name: str) -> Enum:
@@ -225,7 +238,13 @@ class AmbulanceAssignment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     emergency_request_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("emergency_requests.id"), nullable=False
     )
+    # Dispatching hospital: owns the ambulance and the trip.
     hospital_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hospitals.id"), nullable=False)
+    # Where the ambulance is going (changes only through an approved destination change).
+    destination_hospital_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("hospitals.id"), nullable=False, index=True
+    )
+    destination_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ambulance_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("ambulances.id"), nullable=False)
     operator_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("ambulance_operators.id"), nullable=False
@@ -304,6 +323,68 @@ class AmbulanceAssignment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     def __repr__(self) -> str:
         return f"<AmbulanceAssignment id={self.id} status={self.status}>"
+
+
+class DestinationChangeRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """A request to send an active trip to another hospital. Both hospital ids are kept
+    for good, so the destination history is never overwritten."""
+
+    __tablename__ = "destination_change_requests"
+
+    assignment_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("ambulance_assignments.id"), nullable=False
+    )
+    emergency_request_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("emergency_requests.id"), nullable=False
+    )
+    current_hospital_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("hospitals.id"), nullable=False
+    )
+    proposed_hospital_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("hospitals.id"), nullable=False, index=True
+    )
+    requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    requester_role: Mapped[UserRole] = mapped_column(_enum(UserRole, "user_role"), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)  # never logged or published
+    status: Mapped[DestinationChangeStatus] = mapped_column(
+        _enum(DestinationChangeStatus, "destination_change_status"),
+        nullable=False,
+        default=DestinationChangeStatus.PENDING,
+        server_default=DestinationChangeStatus.PENDING.value,
+    )
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    reviewer_role: Mapped[UserRole | None] = mapped_column(_enum(UserRole, "user_role"))
+    review_reason: Mapped[str | None] = mapped_column(Text)
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+
+    __table_args__ = (
+        # One open request per trip: concurrent requests fail on this index.
+        Index(
+            "uq_destination_change_requests_pending",
+            "assignment_id",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+        ),
+        Index("ix_destination_change_requests_assignment", "assignment_id", "requested_at"),
+        CheckConstraint(
+            "proposed_hospital_id <> current_hospital_id", name="destination_actually_changes"
+        ),
+        CheckConstraint(
+            "status <> 'rejected' OR review_reason IS NOT NULL", name="rejection_has_reason"
+        ),
+        CheckConstraint(
+            "status NOT IN ('approved', 'rejected') OR reviewed_at IS NOT NULL",
+            name="review_has_time",
+        ),
+        CheckConstraint("version >= 1", name="version_positive"),
+    )
+
+    def __repr__(self) -> str:
+        return f"<DestinationChangeRequest id={self.id} status={self.status}>"
 
 
 class AmbulanceAssignmentHistory(Base):

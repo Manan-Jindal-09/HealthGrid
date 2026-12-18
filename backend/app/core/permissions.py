@@ -47,6 +47,7 @@ class Permission(StrEnum):
     EMERGENCY_RESPOND_HOSPITAL = "emergency:respond_hospital"  # Stage 4/5
     AMBULANCE_FLEET_MANAGE_OWN = "ambulance:fleet_manage_own"  # Stage 7: own fleet + crews
     AMBULANCE_DISPATCH_OWN = "ambulance:dispatch_own"  # Stage 7: own fleet to own requests
+    AUDIT_READ_HOSPITAL = "audit:read_hospital"  # Stage 9: audit events about own hospital
 
     # ----- Ambulance operator (always scoped to their own ambulance) -----
     AMBULANCE_READ_OWN = "ambulance:read_own"  # Stage 7
@@ -58,6 +59,7 @@ class Permission(StrEnum):
     # ----- Verification staff (review only; cannot edit hospital data) -----
     VERIFICATION_HOSPITAL_REVIEW = "verification:hospital_review"  # Stage 3
     VERIFICATION_RESOURCE_REVIEW = "verification:resource_review"  # Stage 3
+    AUDIT_READ_VERIFICATION = "audit:read_verification"  # Stage 9: verification-domain events
 
 
 _SELF_SERVICE = frozenset(
@@ -85,6 +87,7 @@ ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {
         Permission.EMERGENCY_RESPOND_HOSPITAL,
         Permission.AMBULANCE_FLEET_MANAGE_OWN,
         Permission.AMBULANCE_DISPATCH_OWN,
+        Permission.AUDIT_READ_HOSPITAL,
         Permission.HOSPITAL_SEARCH,
         Permission.RESOURCE_READ_PUBLIC,
     },
@@ -100,6 +103,7 @@ ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {
     | {
         Permission.VERIFICATION_HOSPITAL_REVIEW,
         Permission.VERIFICATION_RESOURCE_REVIEW,
+        Permission.AUDIT_READ_VERIFICATION,
         Permission.HOSPITAL_SEARCH,
         Permission.RESOURCE_READ_PUBLIC,
     },

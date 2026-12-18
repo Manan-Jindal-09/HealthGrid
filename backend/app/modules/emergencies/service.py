@@ -50,6 +50,8 @@ from app.database.models import (
     ResourceCategory,
     User,
 )
+from app.modules.audit import service as audit
+from app.modules.audit.actions import AuditAction
 from app.modules.emergencies.schemas import (
     AcceptRequest,
     AmbulanceInfo,
@@ -90,6 +92,14 @@ TRANSITIONS: dict[str, tuple[frozenset[S], S]] = {
     "expire": (frozenset({S.SUBMITTED, S.PENDING_HOSPITAL_REVIEW}), S.EXPIRED),
 }
 CLOSED_STATUSES = frozenset(set(S) - ACTIVE_STATUSES)
+_AUDIT_ACTIONS = {
+    "send_to_hospital": AuditAction.EMERGENCY_HOSPITAL_SELECTED,
+    "accept": AuditAction.EMERGENCY_ACCEPTED,
+    "decline": AuditAction.EMERGENCY_DECLINED,
+    "complete": AuditAction.EMERGENCY_COMPLETED,
+    "cancel": AuditAction.EMERGENCY_CANCELLED,
+    "expire": AuditAction.EMERGENCY_EXPIRED,
+}
 
 
 def _now() -> datetime:
@@ -171,6 +181,18 @@ def _transition(
     if target in CLOSED_STATUSES:
         request.closed_at = _now()
     _record(db, request, previous, actor, reason)
+    # Status and categories only: never the description, symptoms or reasons.
+    audit.record(
+        db,
+        _AUDIT_ACTIONS[action],
+        actor=actor,
+        resource_type="emergency_request",
+        resource_id=request.id,
+        hospital_ids=(request.hospital_id,),
+        description=f"Emergency request {request.request_number}: {previous.value} -> "
+        f"{target.value}.",
+        metadata={"previous_status": previous.value, "status": target.value},
+    )
 
 
 def _expire_if_overdue(db: Session, request: EmergencyRequest) -> bool:
@@ -318,6 +340,21 @@ def create_request(
         try:
             db.flush()
             _record(db, request, None, user, "Request submitted by the patient.")
+            audit.record(
+                db,
+                AuditAction.EMERGENCY_CREATED,
+                actor=user,
+                resource_type="emergency_request",
+                resource_id=request.id,
+                hospital_ids=(hospital.id if hospital else None,),
+                description=f"Emergency request {request.request_number} submitted.",
+                metadata={
+                    "request_type": request.request_type.value,
+                    "priority_patient_reported": request.priority.value,
+                    "required_resources": list(request.required_resources),
+                    "shares_profile": bool(data.share_medical_info),
+                },
+            )
             if hospital is not None:
                 request.hospital_id = hospital.id
                 _transition(db, request, "send_to_hospital", user, f"Sent to {hospital.name}.")

@@ -45,6 +45,8 @@ from app.database.models import (
     TrackingMode,
     User,
 )
+from app.modules.audit import service as audit
+from app.modules.audit.actions import AuditAction
 from app.modules.hospitals.service import (
     ensure_hospital_writable,
     get_own_hospital,
@@ -423,6 +425,40 @@ def list_own_resources(
     return to_out_many(db, resources)
 
 
+def _figures(resource: HealthcareResource) -> dict[str, object]:
+    """Capacity figures for audit before/after values (no free text)."""
+    if resource.tracking_mode is TrackingMode.STATUS:
+        status = resource.operational_status
+        return {"operational_status": status.value if status else None}
+    return {
+        "total": resource.total_quantity,
+        "occupied": resource.occupied_quantity,
+        "reserved": resource.reserved_quantity,
+        "out_of_service": resource.out_of_service_quantity,
+        "available": resource.available_quantity,
+    }
+
+
+def _audit(
+    db: Session,
+    action: AuditAction,
+    resource: HealthcareResource,
+    user: User,
+    description: str,
+    metadata: dict[str, object] | None = None,
+) -> None:
+    audit.record(
+        db,
+        action,
+        actor=user,
+        resource_type="resource",
+        resource_id=resource.id,
+        hospital_ids=(resource.hospital_id,),
+        description=description,
+        metadata={"resource_type": resource.resource_type.value, **(metadata or {})},
+    )
+
+
 def create_resource(db: Session, user: User, data: ResourceCreateRequest) -> ResourceOut:
     hospital = get_own_hospital(db, user)
     ensure_hospital_writable(hospital)
@@ -476,6 +512,14 @@ def create_resource(db: Session, user: User, data: ResourceCreateRequest) -> Res
         reason=data.change_reason or "Resource added",
         actor=user,
     )
+    _audit(
+        db,
+        AuditAction.RESOURCE_CREATED,
+        resource,
+        user,
+        f"Resource '{resource.resource_name}' added.",
+        {"after": _figures(resource)},
+    )
     db.commit()
     logger.info("Resource created resource_id=%s hospital_id=%s", resource.id, hospital.id)
     events.resource_changed(resource, hospital, EventType.RESOURCE_CREATED)
@@ -498,6 +542,7 @@ def update_availability(
         raise ValidationFailedError(str(exc)) from exc
 
     previous = _snapshot(resource)
+    before = _figures(resource)
     previous_status = resource.verification_status
     if resource.tracking_mode is TrackingMode.COUNT:
         resource.total_quantity = data.total_quantity or 0
@@ -534,6 +579,19 @@ def update_availability(
             previous_status=previous_status,
             notes="Total capacity changed after the last verification decision.",
         )
+    _audit(
+        db,
+        AuditAction.RESOURCE_AVAILABILITY_UPDATED,
+        resource,
+        user,
+        f"Availability of '{resource.resource_name}' updated.",
+        {
+            "before": before,
+            "after": _figures(resource),
+            "version": resource.version,
+            "verification_reset": reset,
+        },
+    )
     db.commit()
     logger.info(
         "Resource availability updated resource_id=%s version=%s", resource.id, resource.version
@@ -589,6 +647,18 @@ def update_details(
         reason=data.change_reason,
         actor=user,
     )
+    action = {
+        ResourceChangeType.REACTIVATED: AuditAction.RESOURCE_REACTIVATED,
+        ResourceChangeType.DEACTIVATED: AuditAction.RESOURCE_DEACTIVATED,
+    }.get(change_type, AuditAction.RESOURCE_DETAILS_UPDATED)
+    _audit(
+        db,
+        action,
+        resource,
+        user,
+        f"Resource '{resource.resource_name}' {change_type.value.replace('_', ' ')}.",
+        {"fields": sorted(changes), "version": resource.version},
+    )
     db.commit()
     _publish(db, resource, EventType.RESOURCE_UPDATED)
     return to_out(db, resource)
@@ -624,6 +694,14 @@ def request_verification(
         action=ResourceVerificationAction.REQUESTED,
         previous_status=previous_status,
         notes=data.note,
+    )
+    _audit(
+        db,
+        AuditAction.RESOURCE_VERIFICATION_REQUESTED,
+        resource,
+        user,
+        f"Verification requested for '{resource.resource_name}'.",
+        {"previous_status": previous_status.value, "status": resource.verification_status.value},
     )
     db.commit()
     events.resource_verification_changed(resource, hospital)

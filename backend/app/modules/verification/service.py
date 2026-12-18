@@ -38,6 +38,8 @@ from app.database.models import (
     ResourceVerificationStatus,
     User,
 )
+from app.modules.audit import service as audit
+from app.modules.audit.actions import AuditAction
 from app.modules.hospitals.service import private_view, review_history
 from app.modules.resources.service import (
     check_version,
@@ -227,6 +229,20 @@ def review_hospital(
             rejection_reason=data.rejection_reason,
         )
     )
+    audit.record(
+        db,
+        AuditAction.HOSPITAL_VERIFICATION_REVIEWED,
+        actor=staff,
+        resource_type="hospital",
+        resource_id=hospital.id,
+        hospital_ids=(hospital.id,),
+        description=f"Hospital verification decision: {data.action.replace('_', ' ')}.",
+        metadata={
+            "decision": data.action,
+            "previous_status": current.value,
+            "status": target.value,
+        },
+    )
     db.commit()
     events.hospital_verification_changed(hospital, current, data.action)
     logger.info(
@@ -357,6 +373,21 @@ def review_resource(
         previous_status=current,
         notes=data.notes,
         reason=data.reason,
+    )
+    audit.record(
+        db,
+        AuditAction.RESOURCE_VERIFICATION_REVIEWED,
+        actor=staff,
+        resource_type="resource",
+        resource_id=resource.id,
+        hospital_ids=(resource.hospital_id,),
+        description=f"Resource verification decision: {data.decision}.",
+        metadata={
+            "decision": data.decision,
+            "resource_type": resource.resource_type.value,
+            "previous_status": current.value,
+            "status": target.value,
+        },
     )
     db.commit()
     owner = db.get(Hospital, resource.hospital_id)
