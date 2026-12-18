@@ -53,10 +53,13 @@ from app.modules.emergencies.service import create_request  # noqa: E402
 # Local development only. Documented in docs/DEMO_SETUP.md; override with DEMO_PASSWORD.
 DEFAULT_DEMO_PASSWORD = "HealthGrid-Demo-2026"
 DEMO_HOSPITAL = "SYN-PUNE-001"  # Riverside Multispecialty (synthetic)
+# Stage 9: a second admin, so a destination change can be approved by another hospital.
+SECOND_HOSPITAL = "SYN-PUNE-002"
 
 ACCOUNTS = {
     "staff": ("demo.staff@example.com", "Verification Staff (synthetic demo)", UserRole.VERIFICATION_STAFF),
     "admin": ("demo.admin@example.com", "Hospital Admin (synthetic demo)", UserRole.HOSPITAL_ADMIN),
+    "admin2": ("demo.admin2@example.com", "Second Hospital Admin (synthetic demo)", UserRole.HOSPITAL_ADMIN),
     "patient": ("demo.patient@example.com", "Asha Demo (synthetic demo)", UserRole.PATIENT),
     "operator": ("demo.operator@example.com", "Ravi Crew (synthetic demo)", UserRole.AMBULANCE_OPERATOR),
 }  # fmt: skip
@@ -112,6 +115,11 @@ def main() -> None:
         admin, new = _account(db, "admin", password_hash, hospital_id=hospital.id)
         if new:
             created.append("hospital admin")
+        second = db.scalar(select(Hospital).where(Hospital.registration_number == SECOND_HOSPITAL))
+        if second is not None:
+            _, new = _account(db, "admin2", password_hash, hospital_id=second.id)
+            if new:
+                created.append("second hospital admin")
         patient_user, new = _account(db, "patient", password_hash)
         if new:
             db.add(Patient(user_id=patient_user.id, city="Pune", state="Maharashtra"))

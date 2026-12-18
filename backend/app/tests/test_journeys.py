@@ -560,3 +560,179 @@ def test_journey_cross_tenant_access_is_denied(api: TestClient, db: Session) -> 
     # Public hospital data never contains patient data.
     public = json.dumps(_ok(api.get(f"/api/hospitals/{hospital_a}", headers=bob.headers)))
     assert "alice@j.example" not in public and request["id"] not in public
+
+
+# ---------------------------------------------------------------------------
+# Journey 6 - destination change during an ambulance trip (Stage 9)
+# ---------------------------------------------------------------------------
+
+
+def test_journey_destination_change(api: TestClient, db: Session) -> None:
+    first_id, first = _onboard_hospital(api, db)
+    second_id, second = _onboard_hospital(
+        api, db, number="SYN-J-0002", admin_email="admin2@j.example"
+    )
+    patient = _patient(api)
+    crew = _operator(db, api, "crew@j.example", first_id)
+    ambulance = _ok(
+        api.post(
+            "/api/hospitals/me/ambulances",
+            json={
+                "ambulance_number": "SYN-J-AMB-2",
+                "vehicle_registration_number": "MH12 JJ 0002",
+                "ambulance_type": "als",
+                "capabilities": ["oxygen"],
+            },
+            headers=first.headers,
+        ),
+        201,
+    )
+    operators = _ok(api.get("/api/hospitals/me/ambulance-operators", headers=first.headers))
+    operator_id = operators[0]["id"] if isinstance(operators, list) else operators["items"][0]["id"]
+    _ok(
+        api.post(
+            f"/api/hospitals/me/ambulances/{ambulance['id']}/crew",
+            json={"operator_id": operator_id},
+            headers=first.headers,
+        )
+    )
+    _ok(api.post("/api/operators/me/duty", json={"on_duty": True}, headers=crew.headers))
+    request = _ok(
+        api.post(
+            "/api/emergency-requests",
+            json=emergency_payload(hospital_id=first_id),
+            headers=patient.headers,
+        ),
+        201,
+    )
+    _ok(
+        api.post(
+            f"/api/hospitals/me/requests/{request['id']}/accept", json={}, headers=first.headers
+        )
+    )
+    assignment = _ok(
+        api.post(
+            f"/api/hospitals/me/requests/{request['id']}/ambulance-assignments",
+            json={"ambulance_id": ambulance["id"]},
+            headers=first.headers,
+        ),
+        201,
+    )
+    trip = f"/api/ambulance-assignments/{assignment['id']}"
+    for action in ("accept", "start"):
+        _ok(api.post(f"{trip}/{action}", json={}, headers=crew.headers))
+
+    options = _ok(api.get(f"{trip}/destination-options", headers=patient.headers))
+    assert second_id in [o["hospital_id"] for o in options]
+
+    with connect(api, crew) as crew_ws:
+        subscribe(crew_ws, f"assignment:{assignment['id']}")
+        change = _ok(
+            api.post(
+                f"{trip}/destination-change-requests",
+                json={"proposed_hospital_id": second_id, "reason": "Family is closer to it."},
+                headers=patient.headers,
+            ),
+            201,
+        )
+        requested = next_event(crew_ws, "destination_change.requested")
+        _assert_no_private_keys(requested["data"])
+        # The destination is unchanged until the proposed hospital approves.
+        assert _ok(api.get(trip, headers=crew.headers))["hospital"]["id"] == first_id
+
+        queue = _ok(
+            api.get(
+                "/api/hospitals/me/destination-change-requests?pending=true", headers=second.headers
+            )
+        )
+        assert [c["id"] for c in queue] == [change["id"]]
+        approved = _ok(
+            api.post(
+                f"/api/destination-change-requests/{change['id']}/approve",
+                json={},
+                headers=second.headers,
+            )
+        )
+        assert approved["status"] == "approved" and approved["route_available"] is False
+        updated = next_event(crew_ws, "ambulance.destination_updated")
+        assert updated["data"]["destination_hospital_id"] == second_id
+
+    for who in (patient, crew):
+        view = _ok(api.get(trip, headers=who.headers))
+        assert view["hospital"]["id"] == second_id
+        assert view["dispatching_hospital"]["id"] == first_id
+    route = _ok(api.get(f"{trip}/route", headers=crew.headers))
+    assert route["available"] is False and route["eta_minutes_to_hospital"] is None
+
+    # The receiving hospital sees the trip without patient contact, and records the arrival.
+    receiving_view = _ok(api.get(trip, headers=second.headers))
+    assert receiving_view["patient_contact"] is None
+    for action in ("arrive_pickup", "onboard", "depart"):
+        _ok(api.post(f"{trip}/{action}", json={}, headers=crew.headers))
+    _ok(api.post(f"{trip}/arrive_hospital", json={}, headers=second.headers))
+    _ok(api.post(f"{trip}/complete", json={}, headers=crew.headers))
+    history = _ok(api.get(trip, headers=first.headers))["history"]
+    assert any("Destination changed from" in (h["reason"] or "") for h in history)
+
+
+# ---------------------------------------------------------------------------
+# Journey 7 - audit history (Stage 9)
+# ---------------------------------------------------------------------------
+
+
+def test_journey_audit_history(api: TestClient, db: Session) -> None:
+    hospital_id, admin = _onboard_hospital(api, db)
+    resources = _add_capacity(api, admin)
+    icu = resources["icu_bed"]
+    _ok(
+        api.post(
+            f"/api/resources/{icu['id']}/update-availability",
+            json={
+                "version": icu["version"],
+                "total_quantity": 10,
+                "occupied_quantity": 7,
+                "change_reason": "Admission (synthetic)",
+            },
+            headers=admin.headers,
+        )
+    )
+    patient = _patient(api)
+    request = _ok(
+        api.post(
+            "/api/emergency-requests",
+            json=emergency_payload(hospital_id=hospital_id),
+            headers=patient.headers,
+        ),
+        201,
+    )
+    _ok(
+        api.post(
+            f"/api/hospitals/me/requests/{request['id']}/accept", json={}, headers=admin.headers
+        )
+    )
+
+    log = _ok(api.get("/api/audit-logs?page_size=100", headers=admin.headers))
+    actions = {entry["action"] for entry in log["items"]}
+    assert {
+        "hospital.registered",
+        "hospital.verification_reviewed",
+        "resource.created",
+        "resource.availability_updated",
+        "emergency.created",
+        "emergency.accepted",
+    } <= actions
+    # "description" here is the event summary; the patient's own text never appears.
+    dumped = json.dumps(log)
+    for private in ("breathing", "Shortness of breath", "Shaniwar", "+91", "18.52", "73.85"):
+        assert private not in dumped, private
+
+    staff = login(api, "staff-syn-j-0001@j.example")
+    staff_log = _ok(api.get("/api/audit-logs", headers=staff.headers))
+    assert {e["action"] for e in staff_log["items"]} <= {
+        "hospital.registered",
+        "hospital.resubmitted",
+        "hospital.verification_reviewed",
+        "resource.verification_requested",
+        "resource.verification_reviewed",
+    }
+    assert api.get("/api/audit-logs", headers=patient.headers).status_code == 403
