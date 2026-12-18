@@ -55,6 +55,12 @@ class AuditAction(StrEnum):
     DESTINATION_CHANGE_REJECTED = "destination_change.rejected"
     DESTINATION_CHANGE_CANCELLED = "destination_change.cancelled"
     DESTINATION_CHANGE_SUPERSEDED = "destination_change.superseded"
+    # Discovered hospitals (Part 10): linking external records to registered hospitals
+    DISCOVERY_HOSPITAL_LINKED = "discovery.hospital_linked"
+    DISCOVERY_POSSIBLE_DUPLICATE = "discovery.possible_duplicate"
+    DISCOVERY_LINK_CONFIRMED = "discovery.link_confirmed"
+    DISCOVERY_LINK_DISMISSED = "discovery.link_dismissed"
+    DISCOVERY_RECORD_DISPUTED = "discovery.record_disputed"
 
 
 # Events about the verification domain: what verification staff may read.
@@ -65,6 +71,11 @@ VERIFICATION_ACTIONS = frozenset(
         AuditAction.HOSPITAL_VERIFICATION_REVIEWED,
         AuditAction.RESOURCE_VERIFICATION_REQUESTED,
         AuditAction.RESOURCE_VERIFICATION_REVIEWED,
+        AuditAction.DISCOVERY_HOSPITAL_LINKED,
+        AuditAction.DISCOVERY_POSSIBLE_DUPLICATE,
+        AuditAction.DISCOVERY_LINK_CONFIRMED,
+        AuditAction.DISCOVERY_LINK_DISMISSED,
+        AuditAction.DISCOVERY_RECORD_DISPUTED,
     }
 )
 

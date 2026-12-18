@@ -43,6 +43,7 @@ from app.database.models import (
 from app.modules.audit import service as audit
 from app.modules.audit.actions import AuditAction
 from app.modules.auth.service import REGISTER_LIMIT_PER_IP
+from app.modules.discovery import linking
 from app.modules.hospitals.schemas import (
     IDENTITY_FIELDS,
     CategoryAvailability,
@@ -173,6 +174,11 @@ def register_hospital(
             metadata={"hospital_type": hospital.hospital_type.value, "status": "pending"},
             with_client=True,
         )
+        # Part 10: an existing discovered (external) record for this facility is linked,
+        # so it is not listed twice once the hospital is approved.
+        linking.link_for_hospital(
+            db, hospital.id, hospital.name, details.latitude, details.longitude
+        )
         db.commit()
     except IntegrityError as exc:  # a parallel registration won the race
         db.rollback()
@@ -292,6 +298,12 @@ def update_own_hospital(db: Session, user: User, data: HospitalUpdateRequest) ->
         # Field names only: contact details and coordinates stay out of the audit log.
         metadata={"fields": changed},
     )
+    if latitude is not None or "name" in changes:
+        db.flush()
+        db.refresh(hospital, attribute_names=["latitude", "longitude"])
+        linking.link_for_hospital(
+            db, hospital.id, hospital.name, hospital.latitude, hospital.longitude
+        )
     db.commit()
     db.refresh(hospital)  # reload computed latitude/longitude
     logger.info("Hospital profile updated hospital_id=%s by user_id=%s", hospital.id, user.id)

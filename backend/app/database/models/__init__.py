@@ -24,6 +24,11 @@ from app.database.models.ambulance import (
     OperatorStatus,
 )
 from app.database.models.audit import AuditLog
+from app.database.models.discovered_hospital import (
+    DiscoveredHospital,
+    DiscoveryLinkStatus,
+    DiscoverySource,
+)
 from app.database.models.emergency import (
     ACTIVE_STATUSES,
     EmergencyPriority,
@@ -73,6 +78,9 @@ __all__ = [
     "AmbulanceType",
     "AssignmentStatus",
     "AuditLog",
+    "DiscoveredHospital",
+    "DiscoveryLinkStatus",
+    "DiscoverySource",
     "DestinationChangeRequest",
     "DestinationChangeStatus",
     "CLOSED_ASSIGNMENT_STATUSES",

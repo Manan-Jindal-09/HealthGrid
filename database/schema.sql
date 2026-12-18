@@ -687,5 +687,72 @@ ALTER TABLE hospital_matching_runs ADD COLUMN config_version VARCHAR(32);
 
 UPDATE alembic_version SET version_num='0007' WHERE alembic_version.version_num = '0006';
 
+-- Running upgrade 0007 -> 0008
+
+CREATE TYPE discovery_source AS ENUM ('openstreetmap', 'synthetic');
+
+CREATE TYPE discovery_link_status AS ENUM ('unlinked', 'linked', 'possible_duplicate', 'not_duplicate');
+
+CREATE TABLE discovered_hospitals (
+    source discovery_source NOT NULL, 
+    external_id VARCHAR(80) NOT NULL, 
+    name VARCHAR(200), 
+    normalized_name VARCHAR(200), 
+    location geography(POINT,4326) NOT NULL, 
+    address VARCHAR(300), 
+    city VARCHAR(100), 
+    state VARCHAR(100), 
+    country VARCHAR(100), 
+    postcode VARCHAR(16), 
+    phone VARCHAR(64), 
+    website VARCHAR(255), 
+    facility_type VARCHAR(40) NOT NULL, 
+    emergency VARCHAR(16), 
+    specialties JSONB NOT NULL, 
+    operator_type VARCHAR(40), 
+    external_metadata JSONB NOT NULL, 
+    data_quality SMALLINT NOT NULL, 
+    source_updated_at TIMESTAMP WITH TIME ZONE, 
+    first_discovered_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    last_seen_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    removed_from_source_at TIMESTAMP WITH TIME ZONE, 
+    link_status discovery_link_status DEFAULT 'unlinked' NOT NULL, 
+    linked_hospital_id UUID, 
+    candidate_hospital_id UUID, 
+    link_method VARCHAR(32), 
+    linked_at TIMESTAMP WITH TIME ZONE, 
+    linked_by UUID, 
+    is_disputed BOOLEAN DEFAULT false NOT NULL, 
+    is_simulated BOOLEAN DEFAULT false NOT NULL, 
+    id UUID DEFAULT gen_random_uuid() NOT NULL, 
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    CONSTRAINT pk_discovered_hospitals PRIMARY KEY (id), 
+    CONSTRAINT ck_discovered_hospitals_linked_has_hospital CHECK (link_status <> 'linked' OR linked_hospital_id IS NOT NULL), 
+    CONSTRAINT ck_discovered_hospitals_possible_duplicate_has_candidate CHECK (link_status <> 'possible_duplicate' OR candidate_hospital_id IS NOT NULL), 
+    CONSTRAINT ck_discovered_hospitals_synthetic_source_is_simulated CHECK (source <> 'synthetic' OR is_simulated), 
+    CONSTRAINT ck_discovered_hospitals_data_quality_range CHECK (data_quality BETWEEN 0 AND 100), 
+    CONSTRAINT fk_discovered_hospitals_candidate_hospital_id_hospitals FOREIGN KEY(candidate_hospital_id) REFERENCES hospitals (id) ON DELETE SET NULL, 
+    CONSTRAINT fk_discovered_hospitals_linked_by_users FOREIGN KEY(linked_by) REFERENCES users (id), 
+    CONSTRAINT fk_discovered_hospitals_linked_hospital_id_hospitals FOREIGN KEY(linked_hospital_id) REFERENCES hospitals (id) ON DELETE SET NULL, 
+    CONSTRAINT uq_discovered_hospitals_source_external UNIQUE (source, external_id)
+);
+
+CREATE INDEX idx_discovered_hospitals_location ON discovered_hospitals USING gist (location);
+
+CREATE INDEX ix_discovered_hospitals_candidate_hospital_id ON discovered_hospitals (candidate_hospital_id);
+
+CREATE INDEX ix_discovered_hospitals_last_seen_at ON discovered_hospitals (last_seen_at);
+
+CREATE INDEX ix_discovered_hospitals_link_status ON discovered_hospitals (link_status);
+
+CREATE INDEX ix_discovered_hospitals_linked_hospital_id ON discovered_hospitals (linked_hospital_id);
+
+CREATE INDEX ix_discovered_hospitals_normalized_name ON discovered_hospitals (normalized_name);
+
+CREATE INDEX ix_discovered_hospitals_visible ON discovered_hospitals (removed_from_source_at, is_disputed);
+
+UPDATE alembic_version SET version_num='0008' WHERE alembic_version.version_num = '0007';
+
 COMMIT;
 
