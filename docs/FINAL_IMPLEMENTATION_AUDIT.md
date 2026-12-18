@@ -1,4 +1,4 @@
-# Final implementation audit (Stage 8)
+# Final implementation audit (Stage 8, updated in Stage 9)
 
 Audit date: 2026-12-18. Branch `feat/part-8-production-readiness`, based on `6f64ccc`
 (Stage 7). Method:
@@ -25,7 +25,7 @@ implemented** · **Missing** · **Broken**.
 | Patient portal | Dashboard, discovery, details, map, emergency requests, tracking, cancel, hospital accept/decline | All pages on real APIs. Request state machine with history. Consent snapshot. Location rounding. Idempotency key. | Complete and verified |
 | Real-time system | WebSockets + Redis Pub/Sub, authorization, reconnection | Ticket auth, Origin check, channel grammar + default-deny authorization, per-worker manager, post-commit publishing, resync, frontend hooks | Complete and verified (single host; multi-worker delivery tested through Redis) |
 | Matching engine | Deterministic, explainable hospital recommendations | Pure engine (filters, then scoring, then explanations), PostGIS distance, optional OSRM ETA (never fabricated), append-only `hospital_matching_runs`, patient selection via `select-hospital` | Complete and verified (OSRM ETA not tested against a live OSRM) |
-| Ambulance coordination | Fleet, dispatch, operator acceptance, GPS, route/ETA, trip lifecycle | Fleet and crew, explicit dispatch by the destination hospital, assignment state machine with row locks, consented GPS sharing, thinned history, `assignment:` events, rounded patient view, purge CLI | Partially implemented: everything except the **destination-change workflow** (spec 7.9) is complete and verified |
+| Ambulance coordination | Fleet, dispatch, operator acceptance, GPS, route/ETA, trip lifecycle | Fleet and crew, explicit dispatch by the destination hospital, assignment state machine with row locks, consented GPS sharing, thinned history, `assignment:` events, rounded patient view, purge CLI | Complete and verified. The destination-change workflow (spec 7.9) was added in Stage 9 (see §5). |
 | Deployment | Production configuration, containers, CI, backups, docs | Stage 8: prod compose (non-root, read-only, internal data network, migrate job), nginx image (CSP, WS proxy), startup validators, JSON logs and request ids, backup/restore scripts, CI production-stack job, deployment guide | Implemented and verified **locally**. Not deployed to a public host. CI never observed running on GitHub. |
 
 ## 2. Integration verification (cross-module)
@@ -65,11 +65,23 @@ implemented** · **Missing** · **Broken**.
 
 | Item | Why not | Where tracked |
 |---|---|---|
-| Ambulance destination-change workflow (spec 7.9) | Needs a design decision: who proposes, who approves, what happens to the old hospital's acceptance | PROGRESS.md open items |
-| Generic `audit_logs` table | Owner decision pending; per-domain history tables exist | PROGRESS.md |
 | Live OSRM routing | No OSRM instance configured; straight-line distance and ETA are labelled as unavailable | DEPLOYMENT.md §11 |
 | Email delivery (reset, invitations) | No provider; tokens go out of band via CLI | SECURITY_REVIEW.md R-5 |
 | MFA for privileged roles | Not in scope so far | SECURITY_REVIEW.md R-4 |
 | Dependency and image scanning in CI | Not added | SECURITY_REVIEW.md R-2 |
 | Load testing | No staging environment | PERFORMANCE_REVIEW.md §6 |
 | Public deployment | Needs provider, domain and authorization | DEPLOYMENT.md §11 |
+
+## 5. Stage 9 update (2026-12-18, branch `feat/part-9-final-completion`)
+
+| Item | Before Stage 9 | Now | Status |
+|---|---|---|---|
+| Ambulance destination change | Destination fixed at dispatch (`hospital_id` = dispatcher = destination) | `destination_change_requests` + `destination_hospital_id`; request → proposed hospital approves/rejects; row locks, one pending per trip, supersede; route recalculation with retry; events; patient, operator and hospital UI (docs/DESTINATION_CHANGE_WORKFLOW.md) | Complete and verified (21+1 API tests, journey, frontend tests, browser check) |
+| Centralized audit log | Per-domain history tables only | `audit_logs` (append-only trigger, no FK on actor, `hospital_ids` scope); `audit.record` in the business transaction across auth, hospitals, verification, resources, emergencies, matching, ambulances, destination changes; `GET /api/audit-logs`; hospital and verification activity pages; CLI (docs/AUDIT_LOGGING.md) | Complete and verified (22 tests, journey, frontend tests, prod-stack check) |
+| Matching review | Weights 0–100 each, unchecked sum; missing distance could raise a score; runs recorded only the algorithm version | Sum-100 validation, algorithm 1.1 (missing distance scores 0 when others have one), `config_version`; sensitivity analysis on 9 synthetic hospitals × 4 weight sets; weights kept (docs/MATCHING_ALGORITHM.md) | Complete and verified (10 sensitivity tests + engine/API tests). Not clinically validated. |
+| Migration 0007 | — | Fresh install, upgrade from Part 8 data (dev copy and prod-test stack), downgrade, re-upgrade, `alembic check` | Verified |
+
+Bug found during the Stage 9 browser check: the destination options and trip brief
+measured the distance from a loaded WKB element, which PostGIS received as `geometry` and
+answered in planar degrees (shown as "0 km"). Fixed by building `geography` points from
+the coordinate properties; regression test `test_distances_are_geodesic_metres`.

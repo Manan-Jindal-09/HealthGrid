@@ -1,4 +1,4 @@
-# Security review (Stage 8)
+# Security review (Stage 8, updated in Stage 9)
 
 Scope: the HealthGrid modular monolith as of branch `feat/part-8-production-readiness`. This is
 an **internal code and configuration review backed by automated tests**. It is **not** an
@@ -135,7 +135,7 @@ Each control below names where it lives and which tests exercise it.
 |---|---|---|---|
 | R-1 | No external pen test or DAST | Medium | Run OWASP ZAP baseline against a staging stack; commission a test before real patients |
 | R-2 | No dependency or image scanning in CI | Medium | Add `pip-audit`, `npm audit --omit=dev`, Trivy |
-| R-3 | No generic `audit_logs` table (only per-domain history tables) | Low/Medium | Owner decision pending (PROGRESS open items) |
+| R-3 | ~~No generic `audit_logs` table~~ Implemented in Stage 9 (§9). Remaining: append-only is enforced by a trigger, which is not tamper-proof against a database owner; no retention period decided | Low | External write-once copy or hash chaining if required; owner decides retention |
 | R-4 | No MFA for hospital admins or verification staff | Medium | TOTP for privileged roles |
 | R-5 | No email delivery: reset and invitation tokens go out of band via CLI | Low | Integrate a mail provider |
 | R-6 | Rate limits are per IP behind a proxy; correct only if the proxy sets `X-Forwarded-For` and is the only path in (`--forwarded-allow-ips=*` trusts the `web` container) | Medium | Keep `web` the only exposed service. Restrict `forwarded-allow-ips` to the proxy network if the topology changes. |
@@ -145,3 +145,48 @@ Each control below names where it lives and which tests exercise it.
 | R-10 | No encryption at rest beyond the host or disk | Medium | Encrypted volumes and encrypted off-site backups |
 | R-11 | Health and medical data needs legal review (consent, retention, jurisdiction) before real use | High (before go-live) | Legal and privacy review; current data is synthetic |
 | R-12 | Public `GET /api/health` shows PostgreSQL, PostGIS and Redis versions (used by the landing-page status card) | Low | Hide version details in production or restrict the endpoint at the proxy; probes use `/api/health/live` and `/ready`, which show none |
+| R-13 | The proposed hospital alone approves a destination change; there is no second reviewer | Low | Matches the hospital-acceptance model; the dispatcher can veto pending requests |
+| R-14 | Hospital admins see audit events of patients and crews on their trips/requests (role labels only, no names or contact details) | Low | Intended for accountability; review with the privacy assessment (R-11) |
+
+## 9. Stage 9 review (destination changes, audit log, matching)
+
+Same method as above: code review plus automated tests. **No penetration test was performed.**
+
+### Destination changes
+
+| Control | Where | Tests |
+|---|---|---|
+| Only trip participants can request or read (others 404); verification staff cannot request | `destinations._ensure_requester`, `assignments._find` | `test_unrelated_users_cannot_request_or_read` |
+| Only the proposed hospital approves; dispatcher may only veto; requester only withdraws | `destinations.approve/reject/cancel`, `_can_*` flags | `test_dispatcher_may_veto_but_not_approve`, `test_only_requester_cancels` |
+| Proposed hospital must be approved and active at request **and** at approval | `_receivable_hospital` | `test_invalid_and_unapproved_hospitals_are_refused`, `test_proposed_hospital_unapproved_before_review` |
+| No change after arrival, completion, cancellation | `DESTINATION_CHANGE_STATUSES` | `test_no_change_once_at_hospital_or_completed`, `test_no_change_on_cancelled_trip` |
+| Concurrency: row locks (trip, then request), one pending request per trip (partial unique index), stale requests superseded | `destinations.approve`, migration 0007 | `test_concurrent_approvals_change_destination_once`, `test_duplicate_pending_request_is_refused`, `test_trip_closing_supersedes_pending_change` |
+| Receiving hospital: no patient contact, only arrival/complete actions, cannot cancel | `assignments.is_receiving_only`, `_detail`, `act` | `test_receiving_hospital_sees_trip_without_patient_contact` |
+| Proposed hospital sees a trip brief without patient identity, contact, coordinates or medical text | `DestinationTripBrief` | `test_patient_requests_and_proposed_hospital_approves` |
+| Events carry ids, statuses and hospital names only (no reason, coordinates, phone); `assignment:` channel allowed for dispatcher and current destination only | `realtime/events.py`, `realtime/authorization.py` | `test_events_reach_participants_without_private_data`, `test_unrelated_hospital_cannot_subscribe_to_trip` |
+| GPS rules unchanged: still only the assigned operator during tracking statuses | `tracking.py` | Stage 7 suite (unchanged, passing) |
+| No invented ETA when OSRM fails; destination stays approved | `tracking.route_for` | `test_osrm_failure_keeps_approved_destination` |
+
+### Audit log
+
+| Control | Where | Tests |
+|---|---|---|
+| No passwords, tokens, contact details, coordinates, free text or medical data in metadata (guard raises) | `audit.sanitize_metadata` | `test_sensitive_metadata_is_refused` (7 cases), `test_login_success_and_failure_are_recorded_safely`, `test_business_actions_are_recorded_with_hospital_scope` |
+| Failed logins: e-mail only as a SHA-256 fingerprint; no password; separate transaction | `auth.service._audit_failed_login` | `test_login_success_and_failure_are_recorded_safely` |
+| Success events only with a committed change | `audit.record` in the caller's session | `test_failed_business_transaction_writes_no_success_event`, `test_record_rolls_back_with_its_transaction` |
+| Role-scoped reads; patients/operators 403; `auth.*` events, IPs and user agents never served by the API | `audit.service._scope`, router | `test_hospital_admin_sees_only_own_hospital`, `test_verification_staff_sees_verification_events_only`, `test_other_roles_cannot_read` |
+| Page size ≤ 100 | `core/pagination.py` | `test_filters_and_pagination` |
+| Append-only: no API to modify (405); trigger blocks UPDATE/DELETE | migration 0007 trigger | `test_no_update_or_delete_through_the_api`, `test_database_trigger_blocks_update_and_delete` |
+| History survives account deletion (no FK) | `audit_logs.actor_user_id` | `test_deleting_an_account_keeps_its_audit_history` |
+
+Not claimed: tamper-proof storage (a database owner can disable the trigger or truncate).
+
+### Matching
+
+- Still non-diagnostic: categories and resource requirements only; explanations never use
+  the description or symptoms (unchanged Stage 6 tests).
+- Weights validated (sum 100) so a misconfiguration cannot silently distort scores
+  (`test_matching_weights_must_add_up_to_100`).
+- Missing data can no longer raise a score (M-2, `test_missing_distance_never_beats_a_known_one`).
+- Stored runs and the audit event contain the config version and counts, no patient
+  coordinates, phone or medical text (`test_end_to_end_ranking_with_real_distances`).

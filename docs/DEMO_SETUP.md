@@ -32,12 +32,13 @@ around Pune, approved by the demo verification account, each with an audit row. 
 |---|---|
 | Verification staff | `demo.staff@example.com` |
 | Hospital admin | `demo.admin@example.com`, admin of **Riverside Multispecialty (synthetic)** (`SYN-PUNE-001`) |
+| Second hospital admin | `demo.admin2@example.com`, admin of **Deccan General (synthetic)** (`SYN-PUNE-002`), used to approve a destination change |
 | Patient | `demo.patient@example.com` (profile city Pune) |
 | Ambulance operator | `demo.operator@example.com`, in Riverside's fleet, off duty |
 | Ambulances | `SYN-AMB-001` (ALS, oxygen, stretcher, cardiac monitor, defibrillator, crewed by the demo operator), `SYN-AMB-002` (BLS, no crew) |
 | Emergency request | One ICU + oxygen request from the demo patient, waiting for Riverside's review |
 
-**Demo password** for all four accounts: `HealthGrid-Demo-2026`. To use your own, set
+**Demo password** for all five accounts: `HealthGrid-Demo-2026`. To use your own, set
 `DEMO_PASSWORD` before the **first** run (`$env:DEMO_PASSWORD = "..."`). Existing demo accounts
 keep their password. These credentials exist only in your local database. Never create them on
 a shared or public server.
@@ -75,12 +76,25 @@ at the same time.
    Wi-Fi or IP and can be inaccurate. The page shows the accuracy.
 10. Patient: *Track ambulance*. The marker moves while the operator's device sends positions.
     If sending stops for 60 s, the page says the position is the last known one, not live.
-11. Operator: *Arrived at pickup → Patient on board → Depart → Arrived at hospital → Complete*.
-    Each step appears on the patient's and hospital's pages. After completion, location
-    sharing stops and new positions are refused.
-12. Hospital: **Complete** the request.
-13. **Verification staff** (`demo.staff@example.com`): *Verification* → hospital queue and
-    resource verification queue (approve, reject with a reason, request changes).
+11. **Destination change (Stage 9).** Patient (or operator): on the trip, *Destination* →
+    **Request a different hospital** → choose *Deccan General (synthetic)* → give a reason →
+    *Send request*. The trip still goes to Riverside: a request changes nothing by itself.
+12. **Second hospital admin** (`demo.admin2@example.com`, Deccan General): *Destination
+    requests* → the request shows a trip brief (no patient name, phone or coordinates) →
+    **Approve** → confirm. The patient's and operator's trip pages switch to Deccan General
+    live; the trip history records "Destination changed from … to …". Without OSRM the
+    route card says no arrival time is shown and offers **Retry route**.
+13. Operator: *Arrived at pickup → Patient on board → Depart → Arrived at hospital → Complete*.
+    Each step appears on the patient's and both hospitals' pages (Deccan General may also
+    record the arrival). After completion, location sharing stops and new positions are
+    refused.
+14. Hospital (Riverside): **Complete** the request.
+15. Hospital (either): *Activity log* → the dispatch, trip status changes, location sharing
+    start/stop, destination request, approval and destination update are listed with time,
+    role, resource and request ID. Nothing can be edited or deleted.
+16. **Verification staff** (`demo.staff@example.com`): *Verification* → hospital queue and
+    resource verification queue (approve, reject with a reason, request changes), and
+    *Verification activity* for the verification audit trail.
 
 Without an OSRM server (`OSRM_BASE_URL` empty), distances are straight-line and no travel time
 is shown. This is intentional: HealthGrid never invents an ETA.

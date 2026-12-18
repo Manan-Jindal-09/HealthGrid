@@ -154,6 +154,12 @@ Each module under `backend/app/modules/<name>/` contains:
 | AD-70 | TLS terminated outside the stack (Caddy, host nginx or a cloud load balancer) | Provider-neutral; certificate automation belongs to the edge. |
 | AD-71 | Startup refuses unsafe staging/production settings (placeholder secrets, `DEBUG`, empty or non-HTTPS CORS, insecure cookie, rate limiting off) and Compose refuses empty secrets | Misconfiguration fails at deploy time instead of running insecurely. |
 | AD-72 | Backups with `pg_dump -Fc` from the db container; restores only into a new database | A restore can never overwrite live data by accident; switching over stays a deliberate manual step. |
+| AD-73 | Destination changes are requests reviewed by the **proposed** hospital; the trip keeps `hospital_id` (dispatcher) and gains `destination_hospital_id` | Nobody can push a patient onto another hospital, and the dispatcher keeps ownership of its ambulance; history is preserved on the request, the trip timeline and the audit log (docs/DESTINATION_CHANGE_WORKFLOW.md). |
+| AD-74 | One pending destination change per trip (partial unique index); approval locks trip then request and supersedes stale requests | Concurrent or outdated approvals cannot produce inconsistent destinations. |
+| AD-75 | Route recalculation after a destination change is best effort; failures are not cached and the trip view offers "Retry route" | The approved destination never depends on OSRM availability; no ETA is invented. |
+| AD-76 | Central `audit_logs` written in the caller's transaction (`audit.record`); only failed logins, logout and token reuse use their own transaction | A rolled-back change never leaves a success event; failed attempts are still recorded (docs/AUDIT_LOGGING.md). |
+| AD-77 | `audit_logs.actor_user_id` has no foreign key; `hospital_ids uuid[]` (GIN) scopes hospital reads; append-only trigger | History survives account deletion; one event can concern several hospitals (destination changes); database-level protection against application mistakes, not against a database owner. |
+| AD-78 | Matching weights must add up to 100; a missing distance scores 0 when others have one (algorithm 1.1); `config_version` = version + hash of weights and tables | One documented normalisation rule; missing data never helps; every stored run says which rules scored it (docs/MATCHING_ALGORITHM.md). |
 
 ## 6. Runtime and deployment view (Stage 8)
 
@@ -185,3 +191,60 @@ external (optional): OSRM for road routes and ETA; tile server for map images (b
 | Emergency request | Patient creates (`submitted`) → matching (`/api/matching/requests/{id}`, pure engine + PostGIS) → patient `select-hospital` → hospital accepts or declines (state machine, history, events on `request:`/`hospital:`/`user:`). |
 | Ambulance trip | Hospital dispatches (accepted request only) → operator accepts → starts sharing GPS (browser) → `POST …/location` (validated, ordered, thinned) → `assignment:{id}` events → patient sees a rounded position; route/ETA from OSRM or straight line with `eta = null`. |
 | Health | Load balancer → `/api/health/ready`; container restart → `/api/health/live`; nginx → `/nginx-health`. |
+
+## 7. Stage 9 additions
+
+### 7.1 Destination change
+
+```
+participant (patient / operator / dispatching or current destination hospital)
+  -> POST /api/ambulance-assignments/{id}/destination-change-requests   (status pending)
+  -> proposed hospital: POST /api/destination-change-requests/{id}/approve | reject
+       approve: lock trip -> lock request -> checks -> destination, history, audit -> commit
+                -> events (destination_change.approved, ambulance.destination_updated)
+                -> route recalculation (OSRM or unavailable) -> ambulance.route_updated
+```
+
+### 7.2 Audit log
+
+Every service that changes important state calls `audit.record(db, ...)` before its
+`db.commit()`; `GET /api/audit-logs` serves role-scoped, paginated reads; the CLI
+`audit-log` command reads everything (operators with server access).
+
+## 8. Authorization
+
+### 8.5 Permission matrix
+
+Generated from `ROLE_PERMISSIONS` in `backend/app/core/permissions.py` (Stage 9). Every
+hospital- or ambulance-scoped endpoint also checks ownership (own hospital, own trip,
+own request); a permission alone never grants access to another tenant's data.
+
+| Permission | patient | hospital_admin | ambulance_operator | verification_staff |
+|---|---|---|---|---|
+| `profile:read_own` | ✔ | ✔ | ✔ | ✔ |
+| `profile:update_own` | ✔ | ✔ | ✔ | ✔ |
+| `password:change_own` | ✔ | ✔ | ✔ | ✔ |
+| `patient_profile:read_own` | ✔ |  |  |  |
+| `emergency:create` | ✔ |  |  |  |
+| `emergency:read_own` | ✔ |  |  |  |
+| `hospital:search` | ✔ | ✔ |  | ✔ |
+| `resource:read_public` | ✔ | ✔ |  | ✔ |
+| `matching:run_own` | ✔ |  |  |  |
+| `ambulance:request` | ✔ |  |  |  |
+| `hospital:manage_own` |  | ✔ |  |  |
+| `department:manage_own` |  | ✔ |  |  |
+| `specialist:manage_own` |  | ✔ |  |  |
+| `resource:manage_own` |  | ✔ |  |  |
+| `emergency:read_hospital` |  | ✔ |  |  |
+| `emergency:respond_hospital` |  | ✔ |  |  |
+| `ambulance:fleet_manage_own` |  | ✔ |  |  |
+| `ambulance:dispatch_own` |  | ✔ |  |  |
+| `audit:read_hospital` |  | ✔ |  |  |
+| `ambulance:read_own` |  |  | ✔ |  |
+| `ambulance:status_update_own` |  |  | ✔ |  |
+| `ambulance:location_update_own` |  |  | ✔ |  |
+| `assignment:respond_own` |  |  | ✔ |  |
+| `assignment:status_update_own` |  |  | ✔ |  |
+| `verification:hospital_review` |  |  |  | ✔ |
+| `verification:resource_review` |  |  |  | ✔ |
+| `audit:read_verification` |  |  |  | ✔ |

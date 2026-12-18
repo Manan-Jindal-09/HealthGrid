@@ -4,13 +4,13 @@ _Last updated: 2026-12-18_
 
 ## Current position
 
-- **Completed stages:** Stage 1 ✅ · Stage 2 ✅ · Stage 3 ✅ · Stage 4 ✅ · Stage 5 ✅ · Stage 6 ✅ · Stage 7 ✅ (destination-change workflow pending) · Stage 8 — Production readiness ✅ (verified locally; not deployed)
+- **Completed stages:** Stage 1 ✅ · Stage 2 ✅ · Stage 3 ✅ · Stage 4 ✅ · Stage 5 ✅ · Stage 6 ✅ · Stage 7 ✅ · Stage 8 — Production readiness ✅ (verified locally; not deployed) · Stage 9 — Final feature completion ✅
 - **Branches (stacked, none merged into `main` yet):** `main` (`af0a2ef`) ←
   `feat/stage-2-auth` (`e37434a`) ← `feat/stage-3-hospitals` (`7716b5c`) ←
   `feat/stage-4-patient-portal` (`10e555a`) ← `feat/stage-5-realtime` (`b163a9d`) ←
   `feat/stage-6-matching` (`489ad58`) ← `feat/stage-7-ambulance` (`6f64ccc`) ←
-  `feat/part-8-production-readiness` (Stage 8 commits)
-- **Next:** owner decisions (push to GitHub, first CI run, deployment target, destination-change workflow). Nothing is deployed; no external action without approval.
+  `feat/part-8-production-readiness` (Stage 8 commits) ← `feat/part-9-final-completion` (Stage 9 commits)
+- **Next:** owner decisions (push to GitHub, first CI run, deployment target, audit retention period, matching weights review with qualified personnel). Nothing is deployed; no external action without approval.
 
 ## STAGE 1 — PROJECT FOUNDATION ✅
 
@@ -278,10 +278,34 @@ see the open items.
 | Backup / restore | bash + PowerShell: revision 0006, equal row counts, overwrite guard and name validation refuse |
 | Graceful restart | 2.3 s, lifespan shutdown logged |
 
+## STAGE 9 — FINAL FEATURE COMPLETION ✅ (local)
+
+- [✓] 9.1 Repository audit and plan: `docs/PART_9_IMPLEMENTATION_PLAN.md`
+- [✓] 9.2 Destination-change workflow: `destination_change_requests`, `destination_hospital_id`, request → proposed hospital approves/rejects, dispatcher veto, requester withdraws, supersede, row locks, route recalculation with retry, events, patient/operator/hospital UI (`docs/DESTINATION_CHANGE_WORKFLOW.md`)
+- [✓] 9.3 Centralized audit log: `audit_logs` (append-only trigger), `modules/audit` (`record`, `record_separately`, metadata guard), hooks in auth, hospitals, verification, resources, emergencies, matching, ambulances; `GET /api/audit-logs`; Activity log pages; CLI `audit-log` (`docs/AUDIT_LOGGING.md`)
+- [✓] 9.4 Matching review: weights must add up to 100, algorithm 1.1 (missing distance never helps), `config_version`, synthetic sensitivity analysis, CLI `matching-sensitivity` (`docs/MATCHING_ALGORITHM.md`)
+- [✓] 9.5 Migration 0007 (fresh, upgrade from Part 8 data, downgrade, re-upgrade, `alembic check`)
+- [✓] 9.6 Demo seed: second synthetic hospital admin (`demo.admin2@example.com`), demo script extended to the 17-step journey (`docs/DEMO_SETUP.md`)
+- [✓] 9.7 Regression: backend, frontend, journeys, production stack, backup/restore, browser check
+- [ ] 9.8 Push / merge / deploy — owner approval needed
+
+### Verified results (2026-12-18)
+
+| Check | Result |
+|---|---|
+| Backend `ruff check` / `ruff format --check` (app + database) | All checks passed / 145 files formatted |
+| `alembic check` (database at 0007) | No new upgrade operations detected |
+| Backend `pytest` | **536 passed**, 0 failed, 0 skipped (15 min 13 s): 479 earlier + 21 destination changes + 1 distance regression + 22 audit + 10 sensitivity + 1 weights + 2 journeys |
+| Frontend lint / typecheck / build | clean / clean / succeeded |
+| Frontend `npm test` | 167 passed (21 files) |
+| Migration 0007 on disposable databases | fresh install OK; upgrade from 0006 with Part 8 seed (backfill 1/1); downgrade; re-upgrade; trigger blocks UPDATE |
+| Production stack (`healthgrid-prodtest`, Part 8 data) | images rebuilt; `migrate` ran 0006 → 0007; all services healthy; nginx/live/ready/SPA deep link 200; security headers; `/api/audit-logs` 401 anonymous, 403 patient; register + failed + successful login written to `audit_logs` (fingerprint only); WebSocket via nginx `connection.ready`; foreign Origin 403 |
+| Backup / restore (PowerShell) | restored into a new database at revision 0007; audit row count equal; trigger present |
+| Browser check (dev servers on a disposable database) | second admin approved a synthetic destination change; patient trip page shows the new destination, history and both changes; hospital Activity log scoped to its hospital |
+
 ## Pending
 
 ### Later stages
-- [ ] Stage 7 follow-up — alternative destination workflow (owner decision)
 - [ ] Stage 8 follow-ups: public deployment (provider, domain, TLS), dependency/image scanning, MFA, email delivery, load test
 
 ### Open items needing the owner
@@ -289,7 +313,7 @@ see the open items.
 - [ ] After the first push, confirm the GitHub Actions CI run passes (written in Stage 1, not yet run on GitHub).
 - [ ] Merge `feat/stage-2-auth`, `feat/stage-3-hospitals` and `feat/stage-4-patient-portal` into `main` when satisfied.
 - [ ] Optional: the Stage 4 browser test added a synthetic patient (`meena.patient.e2e4@healthgrid.example`) with two requests (one accepted, one cancelled).
-- [ ] Decide whether a generic `audit_logs` table (spec §6) is still wanted beside the per-domain append-only history tables; it needs a migration.
+- [ ] Decide an audit-log retention period (rows are kept indefinitely; append-only).
 - [ ] Optional: the Stage 5 browser test added request ER-261217-C2JZEG (accepted) for the synthetic patient and changed the synthetic hospital's ICU counts.
 - [ ] Check whether OpenStreetMap tiles load in your normal browser (they were blocked by a certificate error in the in-app browser).
 - [ ] Optional: the Stage 6 browser test seeded 8 synthetic hospitals (`SYN-PUNE-001…008`, approved by `nora.staff.e2e3@`), added an oxygen-bed resource to "Riverside Care Hospital (synthetic E2E)" and sent request ER-261217-8VE6Y7 to it (waiting for review).
@@ -354,6 +378,9 @@ see the open items.
 | B-42 | 8.6 | PowerShell 5.1 strips embedded double quotes → restore guard SQL split, "already exists" check never ran | SQL on stdin, no embedded quotes | Fixed + verified |
 | B-43 | 8.9 | Landing page showed Stages 5–7 as "Planned" (`LATEST_COMPLETED_STAGE` stuck at 4) | Set to 8; regression test | Fixed + tested |
 | B-44 | 8.4 | Empty `API_DOCS_ENABLED=` is not a valid boolean | Example leaves it commented out | Fixed |
+| B-45 | 9.2 | Generic `ARRAY` type on `audit_logs.hospital_ids` raised `NotImplementedError` for `.contains()` | PostgreSQL dialect `ARRAY` | Fixed + tested |
+| B-46 | 9.7 | Destination options and trip brief showed "0 km": distance measured from a loaded WKB element, bound as `geometry` (planar degrees) | `geography` points from the coordinate properties | Fixed + regression test |
+| B-47 | 9.7 | Trip page repeated the "no road route" message twice | Kept the API note and the Retry button only | Fixed |
 
 ## Architectural decisions
 

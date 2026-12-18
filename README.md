@@ -31,8 +31,9 @@ crews coordinate pickups and hospital arrivals with live GPS tracking.
 | ✅ Patient profile, location, emergency requests and tracking, hospital discovery with filters, distance and map, hospital request review | 4 |
 | ✅ WebSocket real-time sync (resources, emergency requests, verification) with reconnect and state recovery | 5 |
 | ✅ Intelligent hospital matching: hard filters, scoring, ranking, explanations, re-evaluation | 6 |
-| ✅ Ambulance fleet, explicit dispatch, operator accept/reject, trip state machine, live GPS tracking, route and ETA (OSRM or straight-line fallback) — alternative destination workflow not yet built | 7 |
+| ✅ Ambulance fleet, explicit dispatch, operator accept/reject, trip state machine, live GPS tracking, route and ETA (OSRM or straight-line fallback) | 7 |
 | ✅ Production readiness: liveness/readiness probes, request ids and JSON logs, production Docker stack (nginx, non-root, internal data network), backups, CI pipeline, demo seed, security/performance reviews — verified locally, not deployed publicly | 8 |
+| ✅ Ambulance destination-change workflow (request → proposed hospital approves), centralized append-only audit log with role-scoped activity pages, matching algorithm review (weights validated, config version, synthetic sensitivity analysis) | 9 |
 
 ## Two-portal architecture
 
@@ -279,6 +280,22 @@ Rerun with `--refresh` to reset their quantities and update times.
 
 Details: [docs/ambulance-coordination.md](docs/ambulance-coordination.md).
 
+### Destination changes, audit log and matching review (Stage 9)
+
+- **Destination change:** during a trip the patient, the crew or the dispatching hospital
+  asks for another hospital (*Destination* card on the trip page). Only the **proposed**
+  hospital approves it (*Hospital Portal → Destination requests*); the dispatcher can veto.
+  Approval redirects the trip, keeps the old destination in the trip history and
+  recalculates the route (no ETA is invented; *Retry route* when routing is unavailable).
+  See [docs/DESTINATION_CHANGE_WORKFLOW.md](docs/DESTINATION_CHANGE_WORKFLOW.md).
+- **Audit log:** important actions are written to the append-only `audit_logs` table in the
+  same transaction as the change. Hospital admins see their hospital's events (*Activity
+  log*), verification staff see verification events; sign-in events only via
+  `python -m app.cli audit-log`. See [docs/AUDIT_LOGGING.md](docs/AUDIT_LOGGING.md).
+- **Matching:** `MATCHING_WEIGHT_*` must add up to 100; every result carries a
+  `config_version`. Run `python -m app.cli matching-sensitivity` for the synthetic
+  scenario report. See [docs/MATCHING_ALGORITHM.md](docs/MATCHING_ALGORITHM.md).
+
 ### Tests and checks
 
 Backend tests never touch development data: they use the database `healthgrid_test_db`
@@ -397,6 +414,7 @@ updates, rollback), [docs/DATABASE_BACKUP_AND_RECOVERY.md](docs/DATABASE_BACKUP_
 6. ✅ Intelligent hospital matching (explainable scoring, comparison, live outdated banner)
 7. ✅ Ambulance coordination (fleet, dispatch, live GPS tracking, route/ETA)
 8. ✅ Production readiness (tests, CI pipeline, Docker deployment, backups, docs). A public deployment is still pending.
+9. ✅ Final feature completion (destination changes, audit log, matching review)
 
 Progress is tracked in [docs/PROGRESS.md](docs/PROGRESS.md).
 

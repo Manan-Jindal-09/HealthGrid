@@ -67,7 +67,7 @@ Read these before any change:
   ownership check such as `require_hospital_ownership(hospital_id, user)`. Every hospital- or
   ambulance-scoped endpoint needs BOTH a permission check and an ownership check.
 - New permissions go into `app/core/permissions.py` (`Permission`, `ROLE_PERMISSIONS`); keep
-  the matrix in `docs/architecture.md` §8.5 in sync.
+  the matrix in `docs/architecture.md` §8.5 in sync (generated table; regenerate it from `ROLE_PERMISSIONS`).
 - Public self-registration is for patients only. Never add an endpoint that lets a user set
   their own `role`, `hospital_id`, `is_active` or verification status.
 - Never log or return passwords, password hashes, refresh tokens or one-time tokens. Store
@@ -184,6 +184,30 @@ Read these before any change:
 - Demo data: `database/seed_demo.py` (synthetic, idempotent, refuses staging/production).
 - Never deploy, push or create cloud resources without the owner's explicit approval. Never
   claim CI passed or a deployment works without seeing it.
+
+## Destination change, audit and matching rules (Stage 9)
+
+- Trip destination changes only through `modules/ambulances/destinations.py`: a
+  `destination_change_requests` row (one `pending` per trip), approved only by the
+  **proposed** hospital (lock trip, then request; supersede stale requests). Never write
+  `destination_hospital_id` elsewhere. `hospital_id` stays the dispatching hospital.
+- Receiving-only hospitals (`assignments.is_receiving_only`) may view the trip and run
+  `arrive_hospital`/`complete` only, and never see patient contact details.
+- After an approved change, route recalculation is best effort; never cache a failed route
+  and never invent an ETA.
+- Important state changes call `audit.record(db, AuditAction.X, ...)` **before** the
+  service's `db.commit()` (same transaction). `record_separately` only for events that
+  must survive a failing request (failed login, logout, refresh reuse). New actions go into
+  `modules/audit/actions.py` and `frontend/src/types/audit.ts`; see docs/AUDIT_LOGGING.md.
+- Audit metadata: ids, enum values, counts and short labels only. Never free text,
+  contact details, coordinates, medical data, tokens or passwords (the guard raises).
+  Individual GPS fixes are never audit events (tracking start/stop only).
+- `audit_logs` is append-only (trigger) and has no update/delete endpoint; `auth.*`
+  events, IPs and user agents are never served by the web API (CLI `audit-log` only).
+- Matching weights (`MATCHING_WEIGHT_*`) must add up to 100 (startup check). Score
+  tables or formulas change only with `ALGORITHM_VERSION`; update
+  docs/MATCHING_ALGORITHM.md and `matching/sensitivity.py` tests. A missing dimension
+  value must never raise a score.
 
 ## Frontend conventions (`frontend/`)
 

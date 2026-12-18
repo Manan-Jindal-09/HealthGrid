@@ -1,6 +1,6 @@
-# HealthGrid: project completion report (Stage 8)
+# HealthGrid: project completion report (Stages 8 and 9)
 
-Date: 2026-12-18 · Branch: `feat/part-8-production-readiness` (based on `6f64ccc`, Stage 7).
+Date: 2026-12-18 · Branch: `feat/part-9-final-completion` (based on `cb8b0b1`, Stage 8).
 This report states what was **observed**. Nothing here is a claim of a public deployment,
 of a GitHub CI run, or of a penetration test. None of those has happened.
 
@@ -28,8 +28,9 @@ Per-module detail: [FINAL_IMPLEMENTATION_AUDIT.md](FINAL_IMPLEMENTATION_AUDIT.md
 | 4 | Patient portal and emergency requests | Complete and verified |
 | 5 | Real-time synchronisation | Complete and verified |
 | 6 | Intelligent hospital matching | Complete and verified (live OSRM not tested) |
-| 7 | Ambulance coordination and GPS tracking | Partially implemented: destination-change workflow not built |
+| 7 | Ambulance coordination and GPS tracking | Complete and verified (destination change added in Stage 9) |
 | 8 | Production readiness | Implemented and verified locally; not deployed |
+| 9 | Destination changes, audit log, matching review | Complete and verified locally |
 
 ## 3. Stage 8 changes
 
@@ -82,6 +83,26 @@ Per-module detail: [FINAL_IMPLEMENTATION_AUDIT.md](FINAL_IMPLEMENTATION_AUDIT.md
 
 ## 4. Test results (actual runs, 2026-12-18)
 
+### Stage 9 (current)
+
+| Test category | Total | Passed | Failed | Skipped |
+|---|---:|---:|---:|---:|
+| Backend (pytest, all suites incl. journeys) | 536 | 536 | 0 | 0 |
+| Frontend (Vitest, 21 files) | 167 | 167 | 0 | 0 |
+| Integration (cross-module journeys; also counted in Backend) | 8 | 8 | 0 | 0 |
+| E2E: production stack smoke (Part 9 code, upgraded Part 8 data) | 12 | 12 | 0 | 0 |
+| E2E: browser (dev build, disposable database: approve change, trip page, activity log) | 3 | 3 | 0 | 0 |
+
+Production smoke: migrate 0006→0007, all services healthy, `/nginx-health`, `/api/health/live`,
+`/api/health/ready`, SPA `/`, SPA deep link `/hospital/destination-requests`, security
+headers, `/api/audit-logs` 401 anonymous and 403 patient, register 201 + audit row, failed
+login 401 + audit row (fingerprint only), WebSocket `connection.ready` via nginx, foreign
+Origin 403. Backup/restore (PowerShell) restored revision 0007 with equal audit row counts.
+Static checks: ruff clean (145 files), `alembic check` clean, frontend lint/typecheck clean,
+build succeeded.
+
+### Stage 8 (for reference)
+
 | Test category | Total | Passed | Failed | Skipped |
 |---|---:|---:|---:|---:|
 | Backend (pytest, unit + API + integration, incl. journeys and operations) | 479 | 479 | 0 | 0 |
@@ -125,7 +146,7 @@ on GitHub**, because nothing has been pushed yet (authentication blocked).
 
 | Status | Met? | Evidence |
 |---|---|---|
-| Development complete | **Mostly.** All spec modules are built except the ambulance destination-change workflow. | Audit §1, §4 |
+| Development complete | **Yes.** All spec modules are built, including the destination-change workflow and the audit log (Stage 9). | Audit §1, §5 |
 | Integration complete | **Yes** | Journey tests, browser E2E, prod-stack smoke |
 | Locally production-ready | **Yes** | Prod stack built, migrated, healthy, smoke-tested, backups restored |
 | Deployment-ready | **Yes, conditionally.** Needs a host, domain, TLS and a filled `.env.production`. | DEPLOYMENT.md |
@@ -134,9 +155,8 @@ on GitHub**, because nothing has been pushed yet (authentication blocked).
 ## 6. Remaining work
 
 - Owner decisions:
-  - destination-change workflow
-  - generic `audit_logs`
-  - matching weights review with qualified personnel
+  - audit-log retention period
+  - matching weights review with qualified personnel (no clinical validation exists)
 - GitHub: authenticate, push `main` and the stacked branches, observe the first CI run,
   then merge the stages in order.
 - Deployment: choose a provider and host, domain, TLS, off-site backup storage, and a
