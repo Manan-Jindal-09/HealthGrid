@@ -119,6 +119,11 @@ export const routes: RouteObject[] = [
                     path: 'ambulances/assignments/:assignmentId',
                     lazy: lazyPage(() => import('./pages/hospital/AmbulanceTripPage')),
                   },
+                  {
+                    path: 'destination-requests',
+                    lazy: lazyPage(() => import('./pages/hospital/DestinationRequestsPage')),
+                  },
+                  { path: 'activity', lazy: lazyPage(() => import('./pages/hospital/HospitalActivityPage')) },
                   { path: 'departments', lazy: lazyPage(() => import('./pages/hospital/DepartmentsPage')) },
                   { path: 'specialists', lazy: lazyPage(() => import('./pages/hospital/SpecialistsPage')) },
                   { path: 'resources', lazy: lazyPage(() => import('./pages/hospital/ResourcesPage')) },
@@ -139,6 +144,7 @@ export const routes: RouteObject[] = [
             element: <RoleGuard allow={['verification_staff']} />,
             children: [
               { index: true, lazy: lazyPage(() => import('./pages/verification/VerificationQueuePage')) },
+              { path: 'activity', lazy: lazyPage(() => import('./pages/verification/VerificationActivityPage')) },
               {
                 path: 'hospitals/:hospitalId',
                 lazy: lazyPage(() => import('./pages/verification/HospitalReviewPage')),
