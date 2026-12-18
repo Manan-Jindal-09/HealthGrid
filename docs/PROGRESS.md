@@ -4,12 +4,13 @@ _Last updated: 2026-12-18_
 
 ## Current position
 
-- **Completed stages:** Stage 1 ✅ · Stage 2 ✅ · Stage 3 ✅ · Stage 4 ✅ · Stage 5 ✅ · Stage 6 ✅ · Stage 7 — Ambulance coordination ✅ (destination-change workflow pending)
+- **Completed stages:** Stage 1 ✅ · Stage 2 ✅ · Stage 3 ✅ · Stage 4 ✅ · Stage 5 ✅ · Stage 6 ✅ · Stage 7 ✅ (destination-change workflow pending) · Stage 8 — Production readiness ✅ (verified locally; not deployed)
 - **Branches (stacked, none merged into `main` yet):** `main` (`af0a2ef`) ←
   `feat/stage-2-auth` (`e37434a`) ← `feat/stage-3-hospitals` (`7716b5c`) ←
   `feat/stage-4-patient-portal` (`10e555a`) ← `feat/stage-5-realtime` (`b163a9d`) ←
-  `feat/stage-6-matching` (`489ad58`) ← `feat/stage-7-ambulance` (Stage 7 commit)
-- **Next stage:** Stage 8 — Final Integration, Testing and Deployment. Waiting for the owner's go-ahead.
+  `feat/stage-6-matching` (`489ad58`) ← `feat/stage-7-ambulance` (`6f64ccc`) ←
+  `feat/part-8-production-readiness` (Stage 8 commits)
+- **Next:** owner decisions (push to GitHub, first CI run, deployment target, destination-change workflow). Nothing is deployed; no external action without approval.
 
 ## STAGE 1 — PROJECT FOUNDATION ✅
 
@@ -249,11 +250,39 @@ see the open items.
 10. GPS after completion → 409 `tracking_not_allowed`; patient page "Tracking has ended for this trip."
 11. Hospital then completed the emergency request (`completed`).
 
+## STAGE 8 — FINAL INTEGRATION AND PRODUCTION READINESS ✅ (local)
+
+- [✓] 8.1 Audit of Stages 1–7 against the code and tests: `docs/FINAL_IMPLEMENTATION_AUDIT.md`
+- [✓] 8.2 Cross-module journey tests (`test_journeys.py`, 6 journeys incl. cross-tenant/IDOR)
+- [✓] 8.3 Operations: `/api/health/live` + `/api/health/ready`, `RequestContextMiddleware` (request id, body limit, access log), JSON logs, request id in `internal_error`
+- [✓] 8.4 Configuration hardening: production CORS/HTTPS/DEBUG validator, API docs off in production, Redis password, Compose `:?required` secrets
+- [✓] 8.5 Production Docker: `docker-compose.prod.yml` (migrate job, internal data network, non-root, read-only), `frontend/Dockerfile` + nginx (CSP, WS proxy, caching), backend image health check
+- [✓] 8.6 Backups: `scripts/backup-db.*`, `scripts/restore-db.*` (new database only), tested bash + PowerShell
+- [✓] 8.7 CI: lint/format incl. `database/`, backend image build, production-stack job (compose up, smoke, backup/restore). **Not yet run on GitHub.**
+- [✓] 8.8 Demo seed (`database/seed_demo.py`) + `docs/DEMO_SETUP.md`
+- [✓] 8.9 UI review: static link check (31 links → routes), landing badges fixed, honest routing text, prod build checked in the browser
+- [✓] 8.10 Docs: DEPLOYMENT, DATABASE_BACKUP_AND_RECOVERY, LOGGING_AND_MONITORING, SECURITY_REVIEW, PERFORMANCE_REVIEW, PROJECT_COMPLETION_REPORT, architecture runtime view
+- [ ] 8.11 Public deployment — needs provider, domain and the owner's approval
+
+### Verified results (2026-12-18)
+
+| Check | Result |
+|---|---|
+| Backend `ruff check` / `ruff format --check` (app + database) | All checks passed / 134 files formatted |
+| `alembic check` | No new upgrade operations detected |
+| Backend `pytest` | **479 passed**, 0 failed, 0 skipped (12 min 47 s): 455 earlier + 6 journeys + 11 operations + 7 configuration |
+| Frontend lint / typecheck / build | clean / clean / succeeded |
+| Frontend `npm test` | 158 passed (20 files) |
+| `docker compose -f docker-compose.prod.yml config` | valid; empty secrets refused |
+| Production stack (`healthgrid-prodtest`, 127.0.0.1:8088) | all services healthy; migrations 0001→0006; 13/13 smoke checks; WS through nginx; request id identical in nginx and API logs |
+| Backup / restore | bash + PowerShell: revision 0006, equal row counts, overwrite guard and name validation refuse |
+| Graceful restart | 2.3 s, lifespan shutdown logged |
+
 ## Pending
 
 ### Later stages
 - [ ] Stage 7 follow-up — alternative destination workflow (owner decision)
-- [ ] Stage 8 — Testing and Deployment (includes Content-Security-Policy, proxy headers, email delivery decision)
+- [ ] Stage 8 follow-ups: public deployment (provider, domain, TLS), dependency/image scanning, MFA, email delivery, load test
 
 ### Open items needing the owner
 - [ ] Create an empty GitHub repository and connect it (`git remote add origin …`, push `main` and `feat/stage-2-auth`).
@@ -261,7 +290,6 @@ see the open items.
 - [ ] Merge `feat/stage-2-auth`, `feat/stage-3-hospitals` and `feat/stage-4-patient-portal` into `main` when satisfied.
 - [ ] Optional: the Stage 4 browser test added a synthetic patient (`meena.patient.e2e4@healthgrid.example`) with two requests (one accepted, one cancelled).
 - [ ] Decide whether a generic `audit_logs` table (spec §6) is still wanted beside the per-domain append-only history tables; it needs a migration.
-- [ ] Production reverse proxy must forward WebSocket upgrades on `/api/ws` (Stage 8).
 - [ ] Optional: the Stage 5 browser test added request ER-261217-C2JZEG (accepted) for the synthetic patient and changed the synthetic hospital's ICU counts.
 - [ ] Check whether OpenStreetMap tiles load in your normal browser (they were blocked by a certificate error in the in-app browser).
 - [ ] Optional: the Stage 6 browser test seeded 8 synthetic hospitals (`SYN-PUNE-001…008`, approved by `nora.staff.e2e3@`), added an oxygen-bed resource to "Riverside Care Hospital (synthetic E2E)" and sent request ER-261217-8VE6Y7 to it (waiting for review).
@@ -320,6 +348,12 @@ see the open items.
 | B-36 | 7.8 | Found in the browser: the dispatch list did not refresh when the crew went on duty (duty changes published nothing) | Duty change publishes `ambulance.updated` for the crewed ambulance to its hospital; regression test | Fixed + tested + verified |
 | B-37 | 7.8 | Found in the browser: a disabled "Go on duty" button was shown to an operator on a trip | Button hidden while assigned / on a trip | Fixed |
 | B-38 | 7.8 | Flaky Stage 3 concurrency test (1 of 455 failed once): each worker thread's `TestClient` ran the app lifespan, and the first shutdown closed the shared Redis pool under the others (`'NoneType' object has no attribute 'readline'`) | Worker threads use `helpers.thread_client()` (no lifespan); 4 test files; re-run twice with thread exceptions as errors | Fixed + tested |
+| B-39 | 8.3 | Streamed oversized bodies answered 400 instead of 413 (FastAPI wrapped the limit error) | Middleware discards the app's reply and sends its own 413 | Fixed + tested |
+| B-40 | 8.3 | Unhandled errors lost the request id (Starlette's error handler runs outside the middleware) | Id kept in the context; `internal_error` body + header carry it | Fixed + tested |
+| B-41 | 8.5 | nginx `log_format` inside `server {}` → web container crash-looped | Moved to http level; `nginx -t` in the image | Fixed + verified |
+| B-42 | 8.6 | PowerShell 5.1 strips embedded double quotes → restore guard SQL split, "already exists" check never ran | SQL on stdin, no embedded quotes | Fixed + verified |
+| B-43 | 8.9 | Landing page showed Stages 5–7 as "Planned" (`LATEST_COMPLETED_STAGE` stuck at 4) | Set to 8; regression test | Fixed + tested |
+| B-44 | 8.4 | Empty `API_DOCS_ENABLED=` is not a valid boolean | Example leaves it commented out | Fixed |
 
 ## Architectural decisions
 
@@ -357,6 +391,10 @@ assignment state machine with append-only history · operator-started browser GP
 and ordered on the server · thinned history with 30-day purge · positions only to trip
 participants · OSRM or straight-line, never an invented ETA · stale positions never shown as
 live (AD-59 … AD-65). Details: `docs/ambulance-coordination.md`.
+Stage 8: liveness vs readiness · one outermost request-context middleware · stdout/JSON logs ·
+one Compose stack with nginx as the only exposed service, internal data network, one-shot
+migrations · TLS at the edge · fail-fast production settings · restores only into a new
+database (AD-66 … AD-72). Details: `docs/architecture.md` §6, `docs/DEPLOYMENT.md`.
 
 ## Important configuration
 

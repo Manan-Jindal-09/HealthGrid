@@ -147,3 +147,41 @@ Each module under `backend/app/modules/<name>/` contains:
 | AD-63 | Positions only on the `assignment:{id}` channel (participants only), rounded to 4 decimals; status events carry ids/status only; patients get an approximate position and no trail | Location is sensitive; no broad broadcast. |
 | AD-64 | Route/ETA from OSRM `route` on demand, cached 60 s in Redis; otherwise straight-line distance with no ETA; `traffic_aware` always false | No fabricated ETA; bounded external calls. |
 | AD-65 | Positions older than 60 s are shown as "last known" (grey marker, warning), never as live; clients order GPS events by `server_received_at` | Never present an outdated location as live. |
+| AD-66 | Liveness (`/api/health/live`, no dependencies) separate from readiness (`/api/health/ready`, DB + PostGIS + Redis, 503) | Restart probes must not kill a healthy process during a database blip; traffic probes must stop routing to a process that cannot serve. |
+| AD-67 | One pure-ASGI `RequestContextMiddleware` (outermost): `X-Request-ID` (validated, from nginx or generated), body limit (413), access log without query strings | Correlates nginx, API and error responses; WebSocket tickets and search text never reach logs. |
+| AD-68 | Logs to stdout, `LOG_FORMAT=json` in production; no log shipping built in | Twelve-factor; any collector (Docker driver, Loki, CloudWatch) can consume it without code changes. |
+| AD-69 | Production = one Compose stack: `web` (nginx: SPA + reverse proxy) is the only published port; `db`/`redis` on an internal network; one-shot `migrate` service | Same-origin SPA and API (strict cookie, no CORS round trips); no data ports exposed; migrations never race. |
+| AD-70 | TLS terminated outside the stack (Caddy, host nginx or a cloud load balancer) | Provider-neutral; certificate automation belongs to the edge. |
+| AD-71 | Startup refuses unsafe staging/production settings (placeholder secrets, `DEBUG`, empty or non-HTTPS CORS, insecure cookie, rate limiting off) and Compose refuses empty secrets | Misconfiguration fails at deploy time instead of running insecurely. |
+| AD-72 | Backups with `pg_dump -Fc` from the db container; restores only into a new database | A restore can never overwrite live data by accident; switching over stays a deliberate manual step. |
+
+## 6. Runtime and deployment view (Stage 8)
+
+The planned `docs/ARCHITECTURE.md` lives here: Windows file names are case-insensitive, so a
+second file next to this one is impossible. Deployment steps: docs/DEPLOYMENT.md.
+
+```
+Browser (Patient / Hospital / Verification / Operator screens, one React SPA)
+   │ HTTPS (TLS terminator: Caddy / nginx / cloud LB)
+   ▼
+web: nginx-unprivileged :8080 ── static SPA, CSP + security headers, X-Request-ID
+   │  /api/*  /api/ws (upgrade)
+   ▼
+backend: uvicorn × BACKEND_WORKERS (FastAPI modular monolith, read-only FS, non-root)
+   │  sync SQLAlchemy (pool 5+10 per worker)     │ redis-py / redis.asyncio
+   ▼                                             ▼
+db: PostgreSQL 16 + PostGIS 3.5             redis: sessions, rate limits, WS tickets, Pub/Sub
+   (internal network, no published port)      (password, AOF, internal network)
+migrate: one-shot `alembic upgrade head` before backend starts
+external (optional): OSRM for road routes and ETA; tile server for map images (browser)
+```
+
+### Main flows
+
+| Flow | Path |
+|---|---|
+| Authentication | `POST /api/auth/login` → Argon2id verify → access JWT (memory) + refresh cookie (HttpOnly, rotated). Refresh reuse revokes the session family in Redis. |
+| Resource update → live UI | Admin `PATCH` → `resources.service.update_availability` (row lock, version, history) → commit → `realtime.events.publish` → Redis Pub/Sub → every worker's `ConnectionManager` → authorised sockets → `useLiveReload` refetches REST. |
+| Emergency request | Patient creates (`submitted`) → matching (`/api/matching/requests/{id}`, pure engine + PostGIS) → patient `select-hospital` → hospital accepts or declines (state machine, history, events on `request:`/`hospital:`/`user:`). |
+| Ambulance trip | Hospital dispatches (accepted request only) → operator accepts → starts sharing GPS (browser) → `POST …/location` (validated, ordered, thinned) → `assignment:{id}` events → patient sees a rounded position; route/ETA from OSRM or straight line with `eta = null`. |
+| Health | Load balancer → `/api/health/ready`; container restart → `/api/health/live`; nginx → `/nginx-health`. |

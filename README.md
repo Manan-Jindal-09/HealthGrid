@@ -32,7 +32,7 @@ crews coordinate pickups and hospital arrivals with live GPS tracking.
 | ✅ WebSocket real-time sync (resources, emergency requests, verification) with reconnect and state recovery | 5 |
 | ✅ Intelligent hospital matching: hard filters, scoring, ranking, explanations, re-evaluation | 6 |
 | ✅ Ambulance fleet, explicit dispatch, operator accept/reject, trip state machine, live GPS tracking, route and ETA (OSRM or straight-line fallback) — alternative destination workflow not yet built | 7 |
-| Full test suite, CI/CD, deployment, demo | 8 |
+| ✅ Production readiness: liveness/readiness probes, request ids and JSON logs, production Docker stack (nginx, non-root, internal data network), backups, CI pipeline, demo seed, security/performance reviews — verified locally, not deployed publicly | 8 |
 
 ## Two-portal architecture
 
@@ -326,6 +326,44 @@ The backend container waits for healthy `db` and `redis`, runs `alembic upgrade 
 serves on port 8000 (`BACKEND_PORT` overrides the host port). Stop the native uvicorn
 first, or set `BACKEND_PORT=8001`.
 
+### Demo environment (Stage 8)
+
+```powershell
+cd backend
+.\venv\Scripts\python.exe ..\database\seed_demo.py
+```
+
+Creates synthetic hospitals plus four demo accounts (verification staff, hospital admin,
+patient, ambulance operator), two ambulances and one open request. It is safe to rerun and
+refuses staging/production. Accounts and a walkthrough: [docs/DEMO_SETUP.md](docs/DEMO_SETUP.md).
+
+### Health, logs and request ids (Stage 8)
+
+| Endpoint | Meaning |
+|---|---|
+| `GET /api/health/live` | Process is serving (no dependency checks) |
+| `GET /api/health/ready` | PostgreSQL + PostGIS + Redis reachable; **503** otherwise |
+| `GET /api/health` | Detailed status for the landing page |
+
+Every response carries `X-Request-ID`; log lines carry the same id. `LOG_FORMAT=json` switches
+to one JSON object per line. Details: [docs/LOGGING_AND_MONITORING.md](docs/LOGGING_AND_MONITORING.md).
+
+### Production deployment (Stage 8)
+
+```powershell
+Copy-Item .env.production.example .env.production   # then fill in every secret
+docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build --wait
+```
+
+Only the `web` container (nginx: SPA + API/WebSocket proxy) publishes a port, by default on
+`127.0.0.1:8080`, behind your TLS terminator. A one-shot `migrate` service applies Alembic
+migrations first. Read [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (HTTPS, first accounts,
+updates, rollback), [docs/DATABASE_BACKUP_AND_RECOVERY.md](docs/DATABASE_BACKUP_AND_RECOVERY.md),
+[docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md) and
+[docs/PERFORMANCE_REVIEW.md](docs/PERFORMANCE_REVIEW.md). Status of every module:
+[docs/FINAL_IMPLEMENTATION_AUDIT.md](docs/FINAL_IMPLEMENTATION_AUDIT.md) and
+[docs/PROJECT_COMPLETION_REPORT.md](docs/PROJECT_COMPLETION_REPORT.md).
+
 ### Ports
 
 | Service | Host port |
@@ -358,7 +396,7 @@ first, or set `BACKEND_PORT=8001`.
 5. ✅ Real-time infrastructure (WebSockets, live freshness)
 6. ✅ Intelligent hospital matching (explainable scoring, comparison, live outdated banner)
 7. ✅ Ambulance coordination (fleet, dispatch, live GPS tracking, route/ETA)
-8. Testing, CI/CD and deployment
+8. ✅ Production readiness (tests, CI pipeline, Docker deployment, backups, docs). A public deployment is still pending.
 
 Progress is tracked in [docs/PROGRESS.md](docs/PROGRESS.md).
 

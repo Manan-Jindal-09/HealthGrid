@@ -1,0 +1,98 @@
+# Demo setup (local development only)
+
+Everything in the demo is **synthetic**: hospitals, capacities, staff, patients, ambulances and
+requests are made up. Hospital and ambulance records carry `is_simulated = true` and names end
+in "(synthetic)" or "(synthetic demo)". E-mail addresses use the reserved `example.com` domain.
+Nothing here is real hospital capacity, and no resource is marked "verified" by the seed.
+
+The seed scripts refuse to run when `ENVIRONMENT` is `staging` or `production`, and they never
+run at application startup.
+
+## 1. Start the local stack
+
+```powershell
+docker compose up -d                                   # PostgreSQL/PostGIS + Redis
+cd backend
+.\venv\Scripts\alembic.exe upgrade head
+.\venv\Scripts\python.exe ..\database\seed_demo.py      # safe to rerun
+.\venv\Scripts\python.exe -m uvicorn app.main:app --reload
+```
+
+In a second terminal:
+
+```powershell
+cd frontend
+npm run dev                                            # http://localhost:5173
+```
+
+`seed_demo.py` runs the hospital scenario from `seed_data.py` first: 8 synthetic hospitals
+around Pune, approved by the demo verification account, each with an audit row. Then it adds:
+
+| Record | Details |
+|---|---|
+| Verification staff | `demo.staff@example.com` |
+| Hospital admin | `demo.admin@example.com`, admin of **Riverside Multispecialty (synthetic)** (`SYN-PUNE-001`) |
+| Patient | `demo.patient@example.com` (profile city Pune) |
+| Ambulance operator | `demo.operator@example.com`, in Riverside's fleet, off duty |
+| Ambulances | `SYN-AMB-001` (ALS, oxygen, stretcher, cardiac monitor, defibrillator, crewed by the demo operator), `SYN-AMB-002` (BLS, no crew) |
+| Emergency request | One ICU + oxygen request from the demo patient, waiting for Riverside's review |
+
+**Demo password** for all four accounts: `HealthGrid-Demo-2026`. To use your own, set
+`DEMO_PASSWORD` before the **first** run (`$env:DEMO_PASSWORD = "..."`). Existing demo accounts
+keep their password. These credentials exist only in your local database. Never create them on
+a shared or public server.
+
+Re-apply the scenario quantities and update times (for fresh-looking demo data):
+
+```powershell
+.\venv\Scripts\python.exe ..\database\seed_data.py --refresh
+```
+
+## 2. Demo script (about 10 minutes)
+
+Use two browser profiles, or one normal and one private window, so two roles can be signed in
+at the same time.
+
+1. **Hospital admin** (`demo.admin@example.com`): Dashboard → *Emergency requests*. The demo
+   request is waiting. Open it. The patient-reported urgency is labelled as such. The consent
+   snapshot shows only what the patient chose to share.
+2. **Patient** (`demo.patient@example.com`): *My requests* → open the request. Status is "Waiting
+   for hospital review", never "accepted".
+3. Hospital: **Accept**. The patient's page changes to "Accepted by hospital" without a reload
+   (WebSocket).
+4. Hospital: *Resources* → change ICU beds. Patient: open the hospital's page → the count
+   changes live, with freshness ("Updated just now") and verification ("Hospital-reported")
+   shown separately.
+5. Patient: *New emergency request* → ICU + oxygen → *Find hospitals*. The ranked
+   recommendations show scores, reasons, warnings, the map and a comparison. Stale or unknown
+   data is listed as provisional, never as confirmed.
+6. Patient: on the accepted request, **Ask for an ambulance**. The hospital is told; nothing is
+   dispatched automatically.
+7. **Operator** (`demo.operator@example.com`): Dashboard → *Go on duty*.
+8. Hospital: on the request, **Dispatch an ambulance** → choose `SYN-AMB-001` → *Dispatch*.
+9. Operator: the assignment appears live → *Accept* → *Start* → *Start sharing location*. The
+   browser asks for location permission. On a desktop without GPS the position comes from
+   Wi-Fi or IP and can be inaccurate. The page shows the accuracy.
+10. Patient: *Track ambulance*. The marker moves while the operator's device sends positions.
+    If sending stops for 60 s, the page says the position is the last known one, not live.
+11. Operator: *Arrived at pickup → Patient on board → Depart → Arrived at hospital → Complete*.
+    Each step appears on the patient's and hospital's pages. After completion, location
+    sharing stops and new positions are refused.
+12. Hospital: **Complete** the request.
+13. **Verification staff** (`demo.staff@example.com`): *Verification* → hospital queue and
+    resource verification queue (approve, reject with a reason, request changes).
+
+Without an OSRM server (`OSRM_BASE_URL` empty), distances are straight-line and no travel time
+is shown. This is intentional: HealthGrid never invents an ETA.
+
+## 3. Reset the demo
+
+The demo lives in your local development database. To start completely fresh, **delete the
+local Docker volumes. This erases all local data, not only the demo data:**
+
+```powershell
+docker compose down -v
+docker compose up -d
+```
+
+Then run the migrations and `seed_demo.py` again (section 1).

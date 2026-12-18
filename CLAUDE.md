@@ -162,6 +162,29 @@ Read these before any change:
 - Account administration for operators stays in `app/cli.py` (`invite-operator --hospital`,
   `affiliate-operator`, `suspend-operator`, `reinstate-operator`, `purge-locations`).
 
+## Operations and deployment rules (Stage 8)
+
+- Probes: `/api/health/live` (no dependencies) and `/api/health/ready` (DB + PostGIS + Redis,
+  503). Keep `live` dependency-free.
+- `RequestContextMiddleware` (`app/core/request_context.py`) stays the outermost middleware
+  (added last in `create_app`). Never log query strings, tickets or request bodies; log via
+  `logging.getLogger("healthgrid.<area>")` so the request id and JSON format apply.
+- New settings: add them to `config.py`, `.env.example` and `.env.production.example`
+  (placeholders only). Required production secrets use `${VAR:?…}` in
+  `docker-compose.prod.yml`. Unsafe staging/production values must fail in
+  `_enforce_safe_deployment_settings`, with a test in `test_config.py`.
+- Production stack: `docker-compose.prod.yml`. Only `web` publishes a port; `db`/`redis` stay
+  on the internal `data` network. Migrations run only in the one-shot `migrate` service (the
+  image CMD never migrates). Containers stay non-root with `cap_drop: ALL`.
+- Validate nginx changes with `nginx -t` in the `nginxinc/nginx-unprivileged` image. New
+  external hosts (tiles, APIs) must be added to the CSP in `frontend/nginx/security-headers.inc`.
+- Backups: `scripts/backup-db.*`. Restores go only into a NEW database (`scripts/restore-db.*`).
+  In Windows PowerShell 5.1 scripts, never put double quotes inside arguments to native
+  commands (they are stripped); pass SQL on stdin.
+- Demo data: `database/seed_demo.py` (synthetic, idempotent, refuses staging/production).
+- Never deploy, push or create cloud resources without the owner's explicit approval. Never
+  claim CI passed or a deployment works without seeing it.
+
 ## Frontend conventions (`frontend/`)
 
 - React 19 + TypeScript (strict) + Vite + Tailwind v4 + React Router + Axios.

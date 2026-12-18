@@ -1,0 +1,75 @@
+# Final implementation audit (Stage 8)
+
+Audit date: 2026-12-18. Branch `feat/part-8-production-readiness`, based on `6f64ccc`
+(Stage 7). Method:
+1. Read the code of every module.
+2. Run the full automated suites.
+3. Run the cross-module journey tests (`backend/app/tests/test_journeys.py`).
+4. Use the browser E2E from Stages 3–7 (recorded in docs/PROGRESS.md).
+5. Build and start the production stack locally (`docker-compose.prod.yml`).
+
+A module is "Complete and verified" only if automated tests **and** a run-time check cover it.
+Files existing is not enough.
+
+Statuses: **Complete and verified** · **Implemented but not fully tested** · **Partially
+implemented** · **Missing** · **Broken**.
+
+## 1. Module audit
+
+| Module | Expected functionality | Actual implementation | Status |
+|---|---|---|---|
+| Project foundation | FastAPI, React, PostgreSQL+PostGIS, Redis, Alembic, Docker | Modular monolith (`backend/app/modules/*`), Vite React 19 SPA, PostGIS 16-3.5, Redis 7, Alembic 0001–0006, dev compose. Health and readiness endpoints. | Complete and verified |
+| Authentication | Register, login, JWT, refresh rotation, logout, RBAC, profile, password reset | Argon2id, 15-min JWT in memory, HttpOnly rotated refresh cookie with reuse detection (Redis families), CSRF header, rate limits, `token_version` revocation, reset and invitation tokens hashed, CLI for privileged accounts | Complete and verified |
+| Hospital management | Onboarding, verification, profile, departments, specialists | Atomic hospital + first admin registration. Verification state machine (staff only, history). Own-hospital scoping; foreign ids answer 404. Department and specialist CRUD, public read APIs. | Complete and verified |
+| Resource management | Availability, history, freshness, verification, concurrency | Generated `available_quantity`, row lock + version (409), append-only history (DB trigger), freshness separate from verification, resource verification and dispute | Complete and verified |
+| Patient portal | Dashboard, discovery, details, map, emergency requests, tracking, cancel, hospital accept/decline | All pages on real APIs. Request state machine with history. Consent snapshot. Location rounding. Idempotency key. | Complete and verified |
+| Real-time system | WebSockets + Redis Pub/Sub, authorization, reconnection | Ticket auth, Origin check, channel grammar + default-deny authorization, per-worker manager, post-commit publishing, resync, frontend hooks | Complete and verified (single host; multi-worker delivery tested through Redis) |
+| Matching engine | Deterministic, explainable hospital recommendations | Pure engine (filters, then scoring, then explanations), PostGIS distance, optional OSRM ETA (never fabricated), append-only `hospital_matching_runs`, patient selection via `select-hospital` | Complete and verified (OSRM ETA not tested against a live OSRM) |
+| Ambulance coordination | Fleet, dispatch, operator acceptance, GPS, route/ETA, trip lifecycle | Fleet and crew, explicit dispatch by the destination hospital, assignment state machine with row locks, consented GPS sharing, thinned history, `assignment:` events, rounded patient view, purge CLI | Partially implemented: everything except the **destination-change workflow** (spec 7.9) is complete and verified |
+| Deployment | Production configuration, containers, CI, backups, docs | Stage 8: prod compose (non-root, read-only, internal data network, migrate job), nginx image (CSP, WS proxy), startup validators, JSON logs and request ids, backup/restore scripts, CI production-stack job, deployment guide | Implemented and verified **locally**. Not deployed to a public host. CI never observed running on GitHub. |
+
+## 2. Integration verification (cross-module)
+
+| Flow | Evidence | Result |
+|---|---|---|
+| Patient registers → profile → discovery → emergency request → hospital sees it live → accepts → patient sees it live | `test_journey_patient_emergency_request` | pass |
+| Patient cancels; a late accept answers 409; a hospital declines | `test_journey_patient_cancels_and_hospital_declines` | pass |
+| Hospital registers → pending (not public) → staff review → approved → resources → live update → stale version 409 → history | `test_journey_hospital_onboarding_and_resources` | pass |
+| Request → matching (filters, score, reasons, no "verified" claims, deterministic) → patient selects | `test_journey_matching_and_selection` | pass |
+| Accepted request → dispatch → operator accepts → GPS (live event to patient, rounded, no trail) → pickup → arrival → complete → GPS refused | `test_journey_ambulance_coordination` | pass |
+| Cross-tenant and IDOR: foreign patient, request, resource → 404; non-staff verification → 403; anonymous → 401; self-registering as hospital_admin → 422; foreign WS channels rejected | `test_journey_cross_tenant_access_is_denied` | pass |
+| Browser E2E per stage (patient, hospital, staff, operator) | docs/PROGRESS.md, Stages 3–7 | pass (recorded then) |
+| Production stack: build, migrate 0001→0006, health, SPA deep link, CSP, docs hidden, register, login (Secure cookie), 413, WS through nginx, ticket reuse rejected, backup + restore (bash and PowerShell) | Run on 2026-12-18, see PROJECT_COMPLETION_REPORT.md | pass |
+
+## 3. Gaps found in this audit and what happened to them
+
+| Gap | Severity | Resolution |
+|---|---|---|
+| No liveness/readiness split | High (deploy) | `GET /api/health/live`, `GET /api/health/ready` (503 when not ready); tests |
+| No request correlation ids; text-only logs | Medium | `RequestContextMiddleware`, `X-Request-ID` (nginx → backend), JSON logs (`LOG_FORMAT`), request id in `internal_error` |
+| No request-body limit | Medium | 1 MiB default (`MAX_REQUEST_BODY_BYTES`), Content-Length and streamed bodies; nginx `client_max_body_size 1m` |
+| API docs public in production | Low | Off in production unless `API_DOCS_ENABLED=true` |
+| Production settings accepted empty or HTTP CORS and `DEBUG` | Medium | Startup validator; tests |
+| No Redis password support | Medium | `REDIS_PASSWORD` in sync, async and probe clients |
+| Migrations ran in every API container start | Medium | One-shot `migrate` service; image CMD runs uvicorn only |
+| DB and Redis ports exposed; dev-only compose; no frontend image | High (deploy) | `docker-compose.prod.yml`, `frontend/Dockerfile`, nginx config |
+| CI: no Docker build or stack smoke test | Medium | `backend-image` and `production-stack` jobs (not yet run on GitHub) |
+| No backup tooling | High (ops) | `scripts/backup-db.*`, `scripts/restore-db.*` (restore only into a new database), tested |
+| PowerShell restore guard broken by PS 5.1 argument quoting | Medium | Found while testing; fixed (SQL on stdin, no embedded quotes) |
+| nginx `log_format` in the server block (container crash-looped) | High (deploy) | Found while testing; moved to http level |
+| No demo accounts | Low | `database/seed_demo.py` (synthetic, idempotent, refuses staging and production) |
+| Map tile URL hard-coded | Low | `VITE_MAP_TILE_URL` |
+| `.env.production.example` ignored by git | Low | `.gitignore` exception; `backups/` and `*.dump` ignored |
+
+## 4. Still open (not built)
+
+| Item | Why not | Where tracked |
+|---|---|---|
+| Ambulance destination-change workflow (spec 7.9) | Needs a design decision: who proposes, who approves, what happens to the old hospital's acceptance | PROGRESS.md open items |
+| Generic `audit_logs` table | Owner decision pending; per-domain history tables exist | PROGRESS.md |
+| Live OSRM routing | No OSRM instance configured; straight-line distance and ETA are labelled as unavailable | DEPLOYMENT.md §11 |
+| Email delivery (reset, invitations) | No provider; tokens go out of band via CLI | SECURITY_REVIEW.md R-5 |
+| MFA for privileged roles | Not in scope so far | SECURITY_REVIEW.md R-4 |
+| Dependency and image scanning in CI | Not added | SECURITY_REVIEW.md R-2 |
+| Load testing | No staging environment | PERFORMANCE_REVIEW.md §6 |
+| Public deployment | Needs provider, domain and authorization | DEPLOYMENT.md §11 |
