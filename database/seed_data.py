@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 
 from geoalchemy2.elements import WKTElement  # noqa: E402
 from sqlalchemy import select  # noqa: E402
+from sqlalchemy.orm import Session  # noqa: E402
 
 from app.core.config import get_settings  # noqa: E402
 from app.core.permissions import UserRole  # noqa: E402
@@ -154,6 +155,112 @@ def _history(resource: HealthcareResource, change: ResourceChangeType) -> Health
     )
 
 
+def seed_hospitals(db: Session, *, staff: User | None, refresh: bool) -> tuple[int, int, int]:
+    """Create (or refresh) the synthetic hospitals; approve them as ``staff`` if given.
+
+    Returns ``(created, refreshed, approved)``. Commits. Used by seed_demo.py as well.
+    """
+    now = datetime.now(UTC)
+    created = refreshed = approved = 0
+    for spec in SCENARIOS:
+        registration = f"SYN-PUNE-{spec.number:03d}"
+        hospital = db.scalar(select(Hospital).where(Hospital.registration_number == registration))
+        if hospital is None:
+            lat = CENTRE[0] + spec.km_north * KM_LAT
+            lon = CENTRE[1] + spec.km_east * KM_LON
+            hospital = Hospital(
+                name=f"{spec.hospital} (synthetic)",
+                registration_number=registration,
+                hospital_type=spec.hospital_type,
+                ownership_type=spec.ownership,
+                description="Synthetic demo record. Not a real hospital; capacity is simulated.",
+                email=f"synthetic-{spec.number:03d}@example.com",
+                phone="+91 20 0000 0000",
+                address_line=f"{spec.number} Synthetic Road (simulated)",
+                city="Pune",
+                state="Maharashtra",
+                postal_code="411001",
+                location=WKTElement(f"POINT({lon} {lat})", srid=4326),
+                open_24_hours=spec.emergency,
+                emergency_services_available=spec.emergency,
+                is_simulated=True,
+            )
+            db.add(hospital)
+            db.flush()
+            for department_name, people in spec.departments.items():
+                department = Department(hospital_id=hospital.id, name=department_name)
+                db.add(department)
+                db.flush()
+                for index, (specialization, availability) in enumerate(people, start=1):
+                    db.add(
+                        Specialist(
+                            hospital_id=hospital.id,
+                            department_id=department.id,
+                            full_name=f"Dr. Synthetic {department_name[:4]}-{index}",
+                            specialization=specialization,
+                            qualification="Synthetic record",
+                            experience_years=5 + index,
+                            availability_status=availability,
+                        )
+                    )
+            for res in spec.resources:
+                kind = kind_of(res.type)
+                resource = HealthcareResource(
+                    hospital_id=hospital.id,
+                    resource_type=res.type,
+                    category=kind.category,
+                    tracking_mode=kind.tracking_mode,
+                    resource_name=kind.label,
+                    unit=kind.unit,
+                    verification_status=res.verification,
+                    is_simulated=True,
+                )
+                _apply(resource, res, now)
+                db.add(resource)
+                db.flush()
+                db.add(_history(resource, ResourceChangeType.CREATED))
+            created += 1
+        elif refresh:
+            existing = {
+                r.resource_type: r
+                for r in db.scalars(
+                    select(HealthcareResource).where(
+                        HealthcareResource.hospital_id == hospital.id,
+                        HealthcareResource.is_simulated,
+                    )
+                )
+            }
+            for res in spec.resources:
+                resource = existing.get(res.type)
+                if resource is None:
+                    continue
+                _apply(resource, res, now)
+                resource.version += 1
+                db.flush()
+                db.add(_history(resource, ResourceChangeType.AVAILABILITY_UPDATED))
+            refreshed += 1
+
+        if staff and hospital.verification_status is not HospitalVerificationStatus.APPROVED:
+            previous = hospital.verification_status
+            hospital.verification_status = HospitalVerificationStatus.APPROVED
+            hospital.verified_at = now
+            hospital.verified_by = staff.id
+            db.add(
+                HospitalVerificationReview(
+                    hospital_id=hospital.id,
+                    actor_id=staff.id,
+                    actor_role=UserRole.VERIFICATION_STAFF,
+                    action=HospitalReviewAction.APPROVED,
+                    previous_status=previous,
+                    new_status=HospitalVerificationStatus.APPROVED,
+                    review_notes="Synthetic seed data approved for local development only.",
+                )
+            )
+            approved += 1
+    db.commit()
+    return created, refreshed, approved
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--approve-as", metavar="STAFF_EMAIL")
@@ -164,8 +271,6 @@ def main() -> None:
     if settings.environment in ("staging", "production"):
         sys.exit(f"Refusing to seed synthetic data in {settings.environment}.")
 
-    now = datetime.now(UTC)
-    created = refreshed = approved = 0
     with SessionLocal() as db:
         staff = None
         if args.approve_as:
@@ -178,105 +283,7 @@ def main() -> None:
             )
             if staff is None:
                 sys.exit("--approve-as must name an active verification-staff account.")
-
-        for spec in SCENARIOS:
-            registration = f"SYN-PUNE-{spec.number:03d}"
-            hospital = db.scalar(
-                select(Hospital).where(Hospital.registration_number == registration)
-            )
-            if hospital is None:
-                lat = CENTRE[0] + spec.km_north * KM_LAT
-                lon = CENTRE[1] + spec.km_east * KM_LON
-                hospital = Hospital(
-                    name=f"{spec.hospital} (synthetic)",
-                    registration_number=registration,
-                    hospital_type=spec.hospital_type,
-                    ownership_type=spec.ownership,
-                    description="Synthetic demo record. Not a real hospital; capacity is simulated.",
-                    email=f"synthetic-{spec.number:03d}@example.com",
-                    phone="+91 20 0000 0000",
-                    address_line=f"{spec.number} Synthetic Road (simulated)",
-                    city="Pune",
-                    state="Maharashtra",
-                    postal_code="411001",
-                    location=WKTElement(f"POINT({lon} {lat})", srid=4326),
-                    open_24_hours=spec.emergency,
-                    emergency_services_available=spec.emergency,
-                    is_simulated=True,
-                )
-                db.add(hospital)
-                db.flush()
-                for department_name, people in spec.departments.items():
-                    department = Department(hospital_id=hospital.id, name=department_name)
-                    db.add(department)
-                    db.flush()
-                    for index, (specialization, availability) in enumerate(people, start=1):
-                        db.add(
-                            Specialist(
-                                hospital_id=hospital.id,
-                                department_id=department.id,
-                                full_name=f"Dr. Synthetic {department_name[:4]}-{index}",
-                                specialization=specialization,
-                                qualification="Synthetic record",
-                                experience_years=5 + index,
-                                availability_status=availability,
-                            )
-                        )
-                for res in spec.resources:
-                    kind = kind_of(res.type)
-                    resource = HealthcareResource(
-                        hospital_id=hospital.id,
-                        resource_type=res.type,
-                        category=kind.category,
-                        tracking_mode=kind.tracking_mode,
-                        resource_name=kind.label,
-                        unit=kind.unit,
-                        verification_status=res.verification,
-                        is_simulated=True,
-                    )
-                    _apply(resource, res, now)
-                    db.add(resource)
-                    db.flush()
-                    db.add(_history(resource, ResourceChangeType.CREATED))
-                created += 1
-            elif args.refresh:
-                existing = {
-                    r.resource_type: r
-                    for r in db.scalars(
-                        select(HealthcareResource).where(
-                            HealthcareResource.hospital_id == hospital.id,
-                            HealthcareResource.is_simulated,
-                        )
-                    )
-                }
-                for res in spec.resources:
-                    resource = existing.get(res.type)
-                    if resource is None:
-                        continue
-                    _apply(resource, res, now)
-                    resource.version += 1
-                    db.flush()
-                    db.add(_history(resource, ResourceChangeType.AVAILABILITY_UPDATED))
-                refreshed += 1
-
-            if staff and hospital.verification_status is not HospitalVerificationStatus.APPROVED:
-                previous = hospital.verification_status
-                hospital.verification_status = HospitalVerificationStatus.APPROVED
-                hospital.verified_at = now
-                hospital.verified_by = staff.id
-                db.add(
-                    HospitalVerificationReview(
-                        hospital_id=hospital.id,
-                        actor_id=staff.id,
-                        actor_role=UserRole.VERIFICATION_STAFF,
-                        action=HospitalReviewAction.APPROVED,
-                        previous_status=previous,
-                        new_status=HospitalVerificationStatus.APPROVED,
-                        review_notes="Synthetic seed data approved for local development only.",
-                    )
-                )
-                approved += 1
-        db.commit()
+        created, refreshed, approved = seed_hospitals(db, staff=staff, refresh=args.refresh)
     print(
         f"Synthetic hospitals: {created} created, {refreshed} refreshed, {approved} approved "
         f"({len(SCENARIOS)} in the scenario)."
