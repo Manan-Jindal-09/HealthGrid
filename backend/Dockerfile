@@ -1,5 +1,6 @@
 # HealthGrid backend image (Python 3.12).
-# Used by `docker compose --profile app up`; local development runs uvicorn natively.
+# Used by docker-compose.prod.yml (migrate + backend) and `docker compose --profile app up`.
+# Local development runs uvicorn natively.
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -22,5 +23,9 @@ USER healthgrid
 
 EXPOSE 8000
 
-# Apply pending migrations, then start the API.
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+HEALTHCHECK --interval=15s --timeout=5s --retries=3 --start-period=20s \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/live', timeout=4)"
+
+# The API only. Migrations run separately (`alembic upgrade head`): the production compose
+# file has a one-shot `migrate` service, so several API processes never race to migrate.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "20"]
