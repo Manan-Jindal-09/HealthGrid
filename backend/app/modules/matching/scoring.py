@@ -3,6 +3,10 @@ and the dimension is left out of the weighted mean (its weight is re-distributed
 
     overall = sum(w_d * s_d for applicable d) / sum(w_d for applicable d)
 
+Exception (algorithm 1.1): distance is never "not applicable" for one hospital while
+other hospitals in the same run have a distance; a missing distance then scores 0, so
+missing data can never raise a score.
+
 Scores are computed only for hospitals that passed every hard filter, so a high
 score can never override an eligibility failure.
 """
@@ -51,12 +55,15 @@ def requirement_availability(item: RequirementResult, config: MatchingConfig) ->
     return COUNT_BASE_SCORE + (100 - COUNT_BASE_SCORE) * ratio
 
 
-def distance_score(distance_km: float | None, config: MatchingConfig) -> float | None:
+def distance_score(
+    distance_km: float | None, config: MatchingConfig, *, required: bool = False
+) -> float | None:
     """100 up to the preferred distance, then exponential decay:
     100 x exp(-(d - preferred) / decay). With the defaults (5 km, 15 km): 10 km -> 71.7,
-    20 km -> 36.8, 50 km -> 5.0. No location -> not applicable."""
+    20 km -> 36.8, 50 km -> 5.0. No distance: 0 when other hospitals in the run have one
+    (``required``), so a missing value never helps; otherwise not applicable."""
     if distance_km is None:
-        return None
+        return 0.0 if required else None
     excess = max(0.0, distance_km - config.preferred_distance_km)
     return 100 * math.exp(-excess / config.distance_decay_km)
 
@@ -99,11 +106,13 @@ def dimension_scores(
     distance_km: float | None,
     criteria: Criteria,
     config: MatchingConfig,
+    *,
+    distance_required: bool = False,
 ) -> dict[Dimension, float | None]:
     used = [r for r in results if r.resource is not None]
     return {
         "resource_availability": _mean([requirement_availability(r, config) for r in results]),
-        "distance": distance_score(distance_km, config),
+        "distance": distance_score(distance_km, config, required=distance_required),
         "freshness": _mean([FRESHNESS_SCORES[r.freshness] for r in used if r.freshness]),
         "verification": _mean(
             [VERIFICATION_SCORES[r.resource.verification_status] for r in used if r.resource]

@@ -11,6 +11,8 @@ Run from the ``backend`` directory with the virtual environment's Python:
     python -m app.cli reinstate-operator --email driver1@healthgrid.example
     python -m app.cli purge-locations [--older-than-days 30]
     python -m app.cli set-active --email someone@example.com --inactive
+    python -m app.cli audit-log [--action auth.login_failed] [--actor USER_ID] [--limit 50]
+    python -m app.cli matching-sensitivity
 
 Passwords are prompted for (not echoed), or read from standard input with
 ``--password-stdin`` for scripts. They never appear in the command line or logs.
@@ -156,6 +158,44 @@ def set_active(args: argparse.Namespace) -> None:
     print(f"{user.email} is now {state}.")
 
 
+def audit_log(args: argparse.Namespace) -> None:
+    """Unscoped audit read for platform operators with server access (includes account
+    and session events, which the web API never returns)."""
+    import json
+    import uuid
+
+    from app.modules.audit.service import cli_rows
+
+    actor = uuid.UUID(args.actor) if args.actor else None
+    with SessionLocal() as db:
+        rows = cli_rows(db, action=args.action, actor_user_id=actor, limit=args.limit)
+        for row in rows:
+            print(
+                json.dumps(
+                    {
+                        "id": row.id,
+                        "created_at": row.created_at.isoformat(),
+                        "action": row.action,
+                        "outcome": row.outcome,
+                        "actor_user_id": str(row.actor_user_id) if row.actor_user_id else None,
+                        "actor_role": row.actor_role.value if row.actor_role else None,
+                        "resource": f"{row.resource_type}:{row.resource_id}",
+                        "hospital_ids": [str(h) for h in row.hospital_ids],
+                        "request_id": row.request_id,
+                        "ip_address": str(row.ip_address) if row.ip_address else None,
+                        "description": row.description,
+                        "metadata": row.details,
+                    }
+                )
+            )
+
+
+def matching_sensitivity(args: argparse.Namespace) -> None:
+    from app.modules.matching import sensitivity
+
+    print(sensitivity.format_report(sensitivity.run()))
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m app.cli", description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -203,6 +243,17 @@ def build_parser() -> argparse.ArgumentParser:
     active.add_argument("--email", required=True)
     active.add_argument("--inactive", action="store_true", help="Deactivate instead of activate.")
     active.set_defaults(handler=set_active)
+
+    audit_cmd = commands.add_parser("audit-log", help="Print recent audit events (newest first).")
+    audit_cmd.add_argument("--action", default=None)
+    audit_cmd.add_argument("--actor", default=None, help="Actor user id.")
+    audit_cmd.add_argument("--limit", type=int, default=50)
+    audit_cmd.set_defaults(handler=audit_log)
+
+    sensitivity_cmd = commands.add_parser(
+        "matching-sensitivity", help="Run the synthetic matching weight analysis."
+    )
+    sensitivity_cmd.set_defaults(handler=matching_sensitivity)
     return parser
 
 

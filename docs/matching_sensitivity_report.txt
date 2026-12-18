@@ -1,0 +1,58 @@
+Synthetic matching sensitivity analysis (not clinical validation).
+Request: ICU care + Cardiology department + Cardiologist. Clock fixed at 2026-12-18T12:00:00+00:00.
+
+== Weights default (35/25/15/10/10/5)
+Eligible (rank, score, hospital):
+   1   92.8  A Near confirmed
+   2   88.6  F Unverified data
+   3   88.0  H Twin 1
+   4   88.0  H Twin 2
+   5   84.7  G Stronger but farther
+   6   80.5  E Partial availability
+   7   79.3  B Distant fresher
+Provisional (listed separately, never confirmed):
+   1   58.4  C Near stale
+Excluded (hard filters, independent of weights):
+      D No cardiology department: department_missing
+
+== Weights distance-heavy (25/40/15/10/5/5)
+Eligible (rank, score, hospital):
+   1   95.1  A Near confirmed
+   2   90.9  F Unverified data
+   3   87.5  H Twin 1
+   4   87.5  H Twin 2
+   5   83.5  E Partial availability
+   6   75.6  G Stronger but farther
+   7   68.3  B Distant fresher
+Provisional (listed separately, never confirmed):
+   1   67.0  C Near stale
+Excluded (hard filters, independent of weights):
+      D No cardiology department: department_missing
+
+== Weights availability-heavy (50/15/15/10/5/5)
+Eligible (rank, score, hospital):
+   1   90.9  A Near confirmed
+   2   90.8  G Stronger but farther
+   3   88.1  H Twin 1
+   4   88.1  H Twin 2
+   5   87.7  B Distant fresher
+   6   86.7  F Unverified data
+   7   76.7  E Partial availability
+Provisional (listed separately, never confirmed):
+   1   47.2  C Near stale
+Excluded (hard filters, independent of weights):
+      D No cardiology department: department_missing
+
+== Weights data-quality-heavy (30/20/25/15/5/5)
+Eligible (rank, score, hospital):
+   1   94.3  A Near confirmed
+   2   90.5  H Twin 1
+   3   90.5  H Twin 2
+   4   88.0  F Unverified data
+   5   87.8  G Stronger but farther
+   6   83.8  B Distant fresher
+   7   80.0  E Partial availability
+Provisional (listed separately, never confirmed):
+   1   54.6  C Near stale
+Excluded (hard filters, independent of weights):
+      D No cardiology department: department_missing

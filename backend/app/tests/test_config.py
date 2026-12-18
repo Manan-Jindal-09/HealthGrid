@@ -112,3 +112,13 @@ def test_missing_secrets_fail_fast(monkeypatch: pytest.MonkeyPatch) -> None:
         Settings(_env_file=None, postgres_password="x")  # type: ignore[call-arg]
     with pytest.raises(ValidationError, match="postgres_password"):
         Settings(_env_file=None, secret_key="x" * 40)  # type: ignore[call-arg]
+
+
+def test_matching_weights_must_add_up_to_100() -> None:
+    assert make_settings().matching_weight_distance == 25  # defaults add up to 100
+    with pytest.raises(ValidationError, match="add up to 100"):
+        make_settings(matching_weight_distance=40)
+    accepted = make_settings(matching_weight_distance=40, matching_weight_resource_availability=20)
+    assert accepted.matching_weight_distance == 40
+    with pytest.raises(ValidationError):
+        make_settings(matching_weight_distance=-5, matching_weight_resource_availability=65)

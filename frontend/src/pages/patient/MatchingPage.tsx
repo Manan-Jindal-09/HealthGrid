@@ -311,7 +311,7 @@ export default function MatchingPage() {
         <>
           <p className="text-sm text-slate-600" aria-live="polite">
             Generated {timeAgo(shown.generated_at)} ({formatDateTime(shown.generated_at)}) · algorithm v
-            {shown.algorithm_version} · {shown.eligible_count} confirmed, {shown.provisional_count} unconfirmed,{' '}
+            {shown.config_version ?? shown.algorithm_version} · {shown.eligible_count} confirmed, {shown.provisional_count} unconfirmed,{' '}
             {shown.excluded_count} not suitable of {shown.candidates_considered} hospitals within{' '}
             {shown.criteria.radius_km} km. Availability may have changed since.
           </p>

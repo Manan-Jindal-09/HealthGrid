@@ -15,7 +15,12 @@ from app.modules.matching.types import Criteria, Eligibility, Evaluation, Hospit
 
 
 def evaluate(
-    criteria: Criteria, hospital: HospitalFacts, config: MatchingConfig, now: datetime
+    criteria: Criteria,
+    hospital: HospitalFacts,
+    config: MatchingConfig,
+    now: datetime,
+    *,
+    distance_required: bool = False,
 ) -> Evaluation:
     eligibility, results, department, exclusions = filters.check_eligibility(
         criteria, hospital, config, now
@@ -23,7 +28,12 @@ def evaluate(
     evaluation = Evaluation(hospital, eligibility, results, department, exclusions)
     if eligibility is not Eligibility.EXCLUDED:
         evaluation.scores = scoring.dimension_scores(
-            results, department, hospital.distance_km, criteria, config
+            results,
+            department,
+            hospital.distance_km,
+            criteria,
+            config,
+            distance_required=distance_required,
         )
         evaluation.overall_score = scoring.overall_score(evaluation.scores, config)
         explanations.explain(evaluation, config, now)
@@ -63,7 +73,12 @@ def match(
     config: MatchingConfig,
     now: datetime,
 ) -> MatchOutcome:
-    evaluations = [evaluate(criteria, hospital, config, now) for hospital in hospitals]
+    # Distance counts for everyone as soon as one hospital has one (missing -> 0).
+    distance_required = any(h.distance_km is not None for h in hospitals)
+    evaluations = [
+        evaluate(criteria, hospital, config, now, distance_required=distance_required)
+        for hospital in hospitals
+    ]
     eligible = sorted(
         (e for e in evaluations if e.eligibility is Eligibility.ELIGIBLE), key=ranking_key
     )

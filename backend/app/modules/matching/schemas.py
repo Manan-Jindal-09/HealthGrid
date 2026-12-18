@@ -190,6 +190,9 @@ class MatchingResult(BaseModel):
     selectable: bool
     generated_at: datetime
     algorithm_version: str
+    # Algorithm version + hash of the weights and parameters in force (Stage 9).
+    # Absent from recommendations stored before Stage 9.
+    config_version: str | None = None
     location_source: Literal["emergency_request"] = "emergency_request"
     criteria: CriteriaOut
     results: list[Recommendation]

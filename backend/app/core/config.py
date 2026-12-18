@@ -197,6 +197,24 @@ class Settings(BaseSettings):
     route_cache_seconds: int = Field(default=60, ge=0, le=3600)
 
     @model_validator(mode="after")
+    def _validate_matching_weights(self) -> "Settings":
+        """Stage 9: the six matching weights are percentages and must add up to 100, so
+        one documented rule applies (docs/MATCHING_ALGORITHM.md). Startup fails otherwise."""
+        weights = (
+            self.matching_weight_resource_availability,
+            self.matching_weight_distance,
+            self.matching_weight_freshness,
+            self.matching_weight_verification,
+            self.matching_weight_department,
+            self.matching_weight_emergency,
+        )
+        if abs(sum(weights) - 100) > 0.01:
+            raise ValueError(
+                f"MATCHING_WEIGHT_* values must add up to 100 (they add up to {sum(weights):g})."
+            )
+        return self
+
+    @model_validator(mode="after")
     def _forbid_placeholder_secrets_outside_dev(self) -> "Settings":
         if self.environment in ("staging", "production"):
             if self.secret_key.get_secret_value().startswith("change-me"):

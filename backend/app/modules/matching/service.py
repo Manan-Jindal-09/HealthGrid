@@ -30,12 +30,15 @@ from app.database.models import (
     Specialist,
     User,
 )
+from app.modules.audit import service as audit
+from app.modules.audit.actions import AuditAction
 from app.modules.matching import distance, engine
 from app.modules.matching.config import (
     ALGORITHM_VERSION,
     DIMENSION_LABELS,
     MAX_EXCLUDED_LISTED,
     MatchingConfig,
+    config_version,
     load_config,
 )
 from app.modules.matching.requirements import (
@@ -349,6 +352,7 @@ def run_matching(db: Session, user: User, data: MatchingRequest) -> MatchingResu
     limitations.extend(notes)
 
     recommendation_id = uuid.uuid4()
+    version = config_version(config)
     result = MatchingResult(
         recommendation_id=recommendation_id,
         emergency_request_id=request.id,
@@ -357,6 +361,7 @@ def run_matching(db: Session, user: User, data: MatchingRequest) -> MatchingResu
         selectable=request.status is EmergencyRequestStatus.SUBMITTED,
         generated_at=now,
         algorithm_version=ALGORITHM_VERSION,
+        config_version=version,
         criteria=CriteriaOut(
             requirements=[
                 RequirementOut(
@@ -408,6 +413,7 @@ def run_matching(db: Session, user: User, data: MatchingRequest) -> MatchingResu
             emergency_request_id=request.id,
             patient_id=request.patient_id,
             algorithm_version=ALGORITHM_VERSION,
+            config_version=version,
             criteria=result.criteria.model_dump(mode="json"),
             result=result.model_dump(mode="json"),
             eligible_count=result.eligible_count,
@@ -415,6 +421,23 @@ def run_matching(db: Session, user: User, data: MatchingRequest) -> MatchingResu
             excluded_count=result.excluded_count,
             generated_at=now,
         )
+    )
+    # Counts and versions only: no criteria text, no coordinates.
+    audit.record(
+        db,
+        AuditAction.MATCHING_RUN_GENERATED,
+        actor=user,
+        resource_type="hospital_matching_run",
+        resource_id=recommendation_id,
+        description=f"Hospital recommendations generated for {request.request_number}.",
+        metadata={
+            "emergency_request_id": request.id,
+            "config_version": version,
+            "eligible": result.eligible_count,
+            "provisional": result.provisional_count,
+            "excluded": result.excluded_count,
+            "candidates": result.candidates_considered,
+        },
     )
     db.commit()
     logger.info(

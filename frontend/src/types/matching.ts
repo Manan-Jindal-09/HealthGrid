@@ -128,6 +128,8 @@ export interface MatchingResult {
   selectable: boolean
   generated_at: string
   algorithm_version: string
+  /** Algorithm version + hash of the weights in force (Stage 9); absent on older results. */
+  config_version?: string | null
   location_source: 'emergency_request'
   criteria: MatchingCriteria
   results: Recommendation[]

@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.database.connection import engine
 from app.database.models import (
+    AuditLog,
     Department,
     HealthcareResource,
     Hospital,
@@ -138,7 +139,13 @@ def test_end_to_end_ranking_with_real_distances(
     assert top["eta"] is None and body["routing"]["available"] is False
     assert {d["key"] for d in top["score_breakdown"]} >= {"resource_availability", "distance"}
     assert all(r["state"] == "confirmed" for r in top["requirements"])
-    assert body["selectable"] is True and body["algorithm_version"] == "1.0"
+    assert body["selectable"] is True and body["algorithm_version"] == "1.1"
+    assert body["config_version"].startswith("1.1+")
+    run = db.get(HospitalMatchingRun, uuid.UUID(body["recommendation_id"]))
+    assert run is not None and run.config_version == body["config_version"]
+    logged = db.scalars(select(AuditLog).where(AuditLog.action == "matching.run_generated")).one()
+    assert logged.details["config_version"] == body["config_version"]
+    assert "latitude" not in str(logged.details) and "description" not in str(logged.details)
     assert body["criteria"]["radius_km"] == 50
     assert any("emergency services" in line for line in body["limitations"])
     assert body["provisional_results"][0]["eligibility_status"] == "provisional"

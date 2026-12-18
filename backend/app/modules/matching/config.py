@@ -7,14 +7,18 @@ of the algorithm itself. Change them only together with ``ALGORITHM_VERSION``.
 All values are initial engineering assumptions, not medically validated parameters.
 """
 
-from dataclasses import dataclass
+import hashlib
+import json
+from dataclasses import asdict, dataclass
 from typing import Literal
 
 from app.core.config import get_settings
 from app.database.models import OperationalStatus, ResourceVerificationStatus
 from app.modules.resources.freshness import FreshnessStatus
 
-ALGORITHM_VERSION = "1.0"
+# 1.1 (Stage 9): a missing distance scores 0 when other hospitals in the run have one,
+# instead of being left out of the weighted mean (which could raise the score).
+ALGORITHM_VERSION = "1.1"
 
 Dimension = Literal[
     "resource_availability",
@@ -108,3 +112,23 @@ def load_config() -> MatchingConfig:
         quantity_target=s.matching_quantity_target,
         stale_policy=s.matching_stale_policy,
     )
+
+
+def config_version(config: MatchingConfig) -> str:
+    """``ALGORITHM_VERSION`` plus a short hash of everything that shapes a score: the
+    weights, the distance and quantity parameters, the stale policy and the score
+    tables. Two runs with the same value were scored by the same rules."""
+    payload = {
+        "config": asdict(config),
+        "tables": {
+            "freshness": {k.value: v for k, v in FRESHNESS_SCORES.items()},
+            "verification": {k.value: v for k, v in VERIFICATION_SCORES.items()},
+            "operational": {k.value: v for k, v in OPERATIONAL_SCORES.items()},
+            "emergency": {k.value: v for k, v in EMERGENCY_OPERATIONAL_SCORES.items()},
+            "count_base": COUNT_BASE_SCORE,
+            "provisional": [PROVISIONAL_RESOURCE_SCORE, PROVISIONAL_EMERGENCY_SCORE],
+            "specialist": SPECIALIST_SCORES,
+        },
+    }
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:8]
+    return f"{ALGORITHM_VERSION}+{digest}"
