@@ -45,6 +45,14 @@ class EventType(StrEnum):
     AMBULANCE_TRIP_COMPLETED = "ambulance.trip_completed"
     AMBULANCE_ASSIGNMENT_CANCELLED = "ambulance.assignment_cancelled"
     AMBULANCE_LOCATION_UPDATED = "ambulance.location_updated"
+    # Destination changes (Stage 9)
+    DESTINATION_CHANGE_REQUESTED = "destination_change.requested"
+    DESTINATION_CHANGE_APPROVED = "destination_change.approved"
+    DESTINATION_CHANGE_REJECTED = "destination_change.rejected"
+    DESTINATION_CHANGE_CANCELLED = "destination_change.cancelled"
+    DESTINATION_CHANGE_SUPERSEDED = "destination_change.superseded"
+    AMBULANCE_DESTINATION_UPDATED = "ambulance.destination_updated"
+    AMBULANCE_ROUTE_UPDATED = "ambulance.route_updated"
 
 
 class EventEnvelope(BaseModel):

@@ -145,7 +145,11 @@ def can_subscribe(identity: Identity, channel: str) -> bool:
             if assignment is None:
                 return False
             if identity.role is UserRole.HOSPITAL_ADMIN:
-                return assignment.hospital_id == identity.hospital_id
+                # Dispatching hospital, or the destination after an approved change.
+                return identity.hospital_id is not None and identity.hospital_id in (
+                    assignment.hospital_id,
+                    assignment.destination_hospital_id,
+                )
             if identity.role is UserRole.AMBULANCE_OPERATOR:
                 operator_user = db.scalar(
                     select(AmbulanceOperator.user_id).where(

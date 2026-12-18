@@ -6,6 +6,8 @@ import type {
   AssignmentAction,
   AssignmentDetail,
   AssignmentSummary,
+  DestinationChange,
+  DestinationOption,
   EligibleAmbulances,
   FleetOperator,
   GeoPoint,
@@ -134,4 +136,47 @@ export function getRoute(id: string): Promise<RouteInfo> {
 
 export function getTrail(id: string): Promise<GeoPoint[]> {
   return unwrap(apiClient.get<GeoPoint[]>(`/ambulance-assignments/${id}/trail`))
+}
+
+// ----- Destination changes (Stage 9) -----
+
+export function getDestinationOptions(assignmentId: string, query?: string): Promise<DestinationOption[]> {
+  return unwrap(
+    apiClient.get<DestinationOption[]>(`/ambulance-assignments/${assignmentId}/destination-options`, {
+      params: cleanParams({ q: query }),
+    }),
+  )
+}
+
+export function listDestinationChanges(assignmentId: string): Promise<DestinationChange[]> {
+  return unwrap(apiClient.get<DestinationChange[]>(`/ambulance-assignments/${assignmentId}/destination-change-requests`))
+}
+
+export function requestDestinationChange(
+  assignmentId: string,
+  payload: { proposed_hospital_id: string; reason: string },
+): Promise<DestinationChange> {
+  return unwrap(
+    apiClient.post<DestinationChange>(`/ambulance-assignments/${assignmentId}/destination-change-requests`, payload),
+  )
+}
+
+export function listHospitalDestinationChanges(pendingOnly = false): Promise<DestinationChange[]> {
+  return unwrap(
+    apiClient.get<DestinationChange[]>('/hospitals/me/destination-change-requests', {
+      params: cleanParams({ pending: pendingOnly || undefined }),
+    }),
+  )
+}
+
+export function approveDestinationChange(id: string, reason?: string): Promise<DestinationChange> {
+  return unwrap(apiClient.post<DestinationChange>(`/destination-change-requests/${id}/approve`, { reason }))
+}
+
+export function rejectDestinationChange(id: string, reason: string): Promise<DestinationChange> {
+  return unwrap(apiClient.post<DestinationChange>(`/destination-change-requests/${id}/reject`, { reason }))
+}
+
+export function cancelDestinationChange(id: string): Promise<DestinationChange> {
+  return unwrap(apiClient.post<DestinationChange>(`/destination-change-requests/${id}/cancel`, {}))
 }

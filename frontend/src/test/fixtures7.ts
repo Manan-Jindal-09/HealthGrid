@@ -111,6 +111,9 @@ export function makeAssignment(overrides: Partial<AssignmentDetail> = {}): Assig
     viewer_role: 'ambulance_operator',
     request: { id: 'req-1', request_number: 'ER-261217-ABC234', request_type: 'icu_requirement', priority: 'high' },
     hospital: { id: 'hospital-1', name: 'Sunrise Hospital', address_line: '1 MG Road', city: 'Pune' },
+    dispatching_hospital: { id: 'hospital-1', name: 'Sunrise Hospital', address_line: '1 MG Road', city: 'Pune' },
+    destination_changed_at: null,
+    can_request_destination_change: false,
     ambulance: {
       id: 'amb-1',
       ambulance_number: 'AMB-101',

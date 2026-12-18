@@ -61,6 +61,8 @@ from app.modules.ambulances.schemas import (
     RouteLeg,
     RouteOut,
 )
+from app.modules.audit import service as audit
+from app.modules.audit.actions import AuditAction
 from app.realtime import events
 
 logger = logging.getLogger("healthgrid.ambulances")
@@ -167,6 +169,18 @@ def record_location(
         or moved >= settings.gps_history_min_distance_m
         or (recorded - last_trail).total_seconds() >= settings.gps_history_min_interval_seconds
     )
+    if last_trail is None:
+        # First accepted fix of this trip: sharing started (no coordinates in the audit row).
+        audit.record(
+            db,
+            AuditAction.AMBULANCE_TRACKING_STARTED,
+            actor=user,
+            resource_type="ambulance_assignment",
+            resource_id=assignment.id,
+            hospital_ids=(assignment.hospital_id, assignment.destination_hospital_id),
+            description="The crew started sharing the ambulance location.",
+            metadata={"status": assignment.status.value},
+        )
     if keep:
         db.add(
             AmbulanceLocationHistory(

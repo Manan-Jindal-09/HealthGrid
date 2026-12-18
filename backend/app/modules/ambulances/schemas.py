@@ -14,6 +14,7 @@ from app.database.models import (
     AmbulanceStatus,
     AmbulanceType,
     AssignmentStatus,
+    DestinationChangeStatus,
     EmergencyPriority,
     EmergencyRequestType,
     OperatorStatus,
@@ -329,7 +330,13 @@ class AssignmentDetail(BaseModel):
     is_active: bool
     viewer_role: UserRole
     request: RequestRef
+    # Destination hospital (where the ambulance is going).
     hospital: HospitalBrief
+    # Hospital that dispatched the ambulance and owns the trip (Stage 9).
+    dispatching_hospital: HospitalBrief
+    destination_changed_at: datetime | None
+    # The viewer may ask for another destination now (Stage 9).
+    can_request_destination_change: bool
     ambulance: AmbulanceBrief
     operator: CrewContact | None
     pickup: PickupInfo
@@ -415,3 +422,66 @@ class RouteOut(BaseModel):
     traffic_aware: bool = False
     calculated_at: datetime
     note: str
+
+
+# ---------------------------------------------------------------------------
+# Destination changes (Stage 9)
+# ---------------------------------------------------------------------------
+
+
+class DestinationChangeCreate(_Strict):
+    proposed_hospital_id: uuid.UUID
+    # Operational reason, shown to the trip's participants and the proposed hospital.
+    # Not for medical details.
+    reason: str = Field(min_length=5, max_length=500)
+
+
+class DestinationReview(_Strict):
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class DestinationOption(BaseModel):
+    hospital_id: uuid.UUID
+    name: str
+    city: str | None
+    hospital_type: str
+    emergency_services_available: bool
+    straight_line_km: float | None
+    is_simulated: bool
+
+
+class DestinationTripBrief(BaseModel):
+    """What the proposed hospital sees before it accepts: no patient identity, no
+    coordinates, no medical text."""
+
+    ambulance_number: str
+    ambulance_type: AmbulanceType
+    assignment_status: AssignmentStatus
+    request_number: str
+    request_type: str
+    priority: str  # patient-reported
+    required_capabilities: list[AmbulanceCapability]
+    straight_line_km_to_proposed: float | None
+    distance_from: Literal["ambulance", "pickup"] | None
+
+
+class DestinationChangeOut(BaseModel):
+    id: uuid.UUID
+    assignment_id: uuid.UUID
+    status: DestinationChangeStatus
+    current_hospital: HospitalBrief
+    proposed_hospital: HospitalBrief
+    requester_role: UserRole
+    requester_label: str
+    reason: str
+    reviewer_label: str | None
+    review_reason: str | None
+    requested_at: datetime
+    reviewed_at: datetime | None
+    version: int
+    can_cancel: bool
+    can_approve: bool
+    can_reject: bool
+    trip: DestinationTripBrief | None = None
+    # Only in an approval response: whether a road route could be calculated.
+    route_available: bool | None = None

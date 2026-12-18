@@ -22,7 +22,9 @@ import { Alert } from '../ui/Alert'
 import { Card } from '../ui/Card'
 import { ErrorBlock, LoadingBlock } from '../ui/DataStates'
 import { formatAge, locationAge } from '../../utils/location'
+import { Button } from '../ui/Button'
 import { AssignmentStatusBadge, LocationFreshness } from './AmbulanceBadges'
+import { DestinationChangeCard } from './DestinationChangeCard'
 import { TripMap } from './TripMap'
 import { TripProgress } from './TripProgress'
 import { useTicker } from './useTicker'
@@ -185,7 +187,12 @@ export function TripPanel({ assignmentId, children, pickupLabel = 'Pickup', show
               Route and estimated time
             </h2>
             {route.error && !routeData ? (
-              <p className="text-sm text-slate-600">Route information could not be loaded.</p>
+              <div className="space-y-2">
+                <p className="text-sm text-slate-600">Route information could not be loaded.</p>
+                <Button variant="secondary" onClick={route.reload}>
+                  Retry route
+                </Button>
+              </div>
             ) : !routeData ? (
               <p className="text-sm text-slate-600">Loading route…</p>
             ) : (
@@ -217,9 +224,19 @@ export function TripPanel({ assignmentId, children, pickupLabel = 'Pickup', show
                   <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                   {routeData.note}
                 </p>
+                {data.is_active && !routeData.available && (
+                  <div>
+                    <Button variant="secondary" loading={route.loading} loadingText="Retrying…" onClick={route.reload}>
+                      Retry route
+                    </Button>
+                  </div>
+                )}
               </>
             )}
           </Card>
+          {data.can_request_destination_change && (
+            <DestinationChangeCard detail={data} onDestinationChanged={reloadAll} />
+          )}
           <Card className="space-y-2 p-4 text-sm">
             <h2 className="font-semibold text-slate-900">Trip details</h2>
             <p>

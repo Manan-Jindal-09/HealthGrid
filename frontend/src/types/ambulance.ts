@@ -254,7 +254,12 @@ export interface AssignmentDetail {
   is_active: boolean
   viewer_role: UserRole
   request: { id: string; request_number: string; request_type: EmergencyRequestType; priority: EmergencyPriority }
+  /** Where the trip goes (can change through an approved destination change). */
   hospital: HospitalBrief
+  /** The hospital that dispatched the ambulance and owns the trip. */
+  dispatching_hospital: HospitalBrief
+  destination_changed_at: string | null
+  can_request_destination_change: boolean
   ambulance: AmbulanceBrief
   operator: { full_name: string; phone: string | null } | null
   pickup: GeoPoint & { address: string | null }
@@ -328,4 +333,60 @@ export interface RouteInfo {
   traffic_aware: boolean
   calculated_at: string
   note: string
+}
+
+// ----- Destination changes (Stage 9) -----
+
+export type DestinationChangeStatus = 'pending' | 'approved' | 'rejected' | 'cancelled' | 'superseded'
+
+export const DESTINATION_CHANGE_STATUS_LABELS: Record<DestinationChangeStatus, string> = {
+  pending: 'Waiting for review',
+  approved: 'Approved',
+  rejected: 'Rejected',
+  cancelled: 'Withdrawn',
+  superseded: 'Closed automatically',
+}
+
+export interface DestinationOption {
+  hospital_id: string
+  name: string
+  city: string | null
+  hospital_type: string
+  emergency_services_available: boolean
+  straight_line_km: number | null
+  is_simulated: boolean
+}
+
+export interface DestinationTripBrief {
+  ambulance_number: string
+  ambulance_type: AmbulanceType
+  assignment_status: AssignmentStatus
+  request_number: string
+  request_type: string
+  priority: string
+  required_capabilities: AmbulanceCapability[]
+  straight_line_km_to_proposed: number | null
+  distance_from: 'ambulance' | 'pickup' | null
+}
+
+export interface DestinationChange {
+  id: string
+  assignment_id: string
+  status: DestinationChangeStatus
+  current_hospital: HospitalBrief
+  proposed_hospital: HospitalBrief
+  requester_role: UserRole
+  requester_label: string
+  reason: string
+  reviewer_label: string | null
+  review_reason: string | null
+  requested_at: string
+  reviewed_at: string | null
+  version: number
+  can_cancel: boolean
+  can_approve: boolean
+  can_reject: boolean
+  trip: DestinationTripBrief | null
+  /** Only on an approval response: whether a road route could be recalculated. */
+  route_available: boolean | null
 }

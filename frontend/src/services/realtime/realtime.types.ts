@@ -33,11 +33,21 @@ export type AmbulanceEventType =
   | 'ambulance.trip_completed'
   | 'ambulance.assignment_cancelled'
   | 'ambulance.location_updated'
+  | 'ambulance.destination_updated'
+  | 'ambulance.route_updated'
+
+export type DestinationChangeEventType =
+  | 'destination_change.requested'
+  | 'destination_change.approved'
+  | 'destination_change.rejected'
+  | 'destination_change.cancelled'
+  | 'destination_change.superseded'
 
 export type DomainEventType =
   | ResourceEventType
   | EmergencyEventType
   | AmbulanceEventType
+  | DestinationChangeEventType
   | 'hospital.verification_changed'
 
 export type ConnectionEventType =
@@ -170,6 +180,16 @@ export const ASSIGNMENT_EVENTS: AmbulanceEventType[] = [
   'ambulance.arrived_at_hospital',
   'ambulance.trip_completed',
   'ambulance.assignment_cancelled',
+  'ambulance.destination_updated',
+  'ambulance.route_updated',
+]
+
+export const DESTINATION_CHANGE_EVENTS: DestinationChangeEventType[] = [
+  'destination_change.requested',
+  'destination_change.approved',
+  'destination_change.rejected',
+  'destination_change.cancelled',
+  'destination_change.superseded',
 ]
 
 export const channels = {

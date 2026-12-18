@@ -24,6 +24,14 @@ Every participant of one trip (404 for anyone else):
     POST  /api/ambulance-assignments/{id}/location          assigned operator only
     GET   /api/ambulance-assignments/{id}/route
     GET   /api/ambulance-assignments/{id}/trail             operator and hospital
+
+Destination changes (Stage 9, see ``destinations.py`` for the permission matrix):
+    GET   /api/ambulance-assignments/{id}/destination-options
+    GET   /api/ambulance-assignments/{id}/destination-change-requests
+    POST  /api/ambulance-assignments/{id}/destination-change-requests
+    GET   /api/destination-change-requests/{id}
+    POST  /api/destination-change-requests/{id}/approve | reject | cancel
+    GET   /api/hospitals/me/destination-change-requests
 """
 
 import uuid
@@ -36,7 +44,7 @@ from app.core.openapi import errors
 from app.core.permissions import Permission, has_permission
 from app.database.connection import DbSession
 from app.database.models import AmbulanceCapability, AmbulanceType, User
-from app.modules.ambulances import assignments, fleet, tracking
+from app.modules.ambulances import assignments, destinations, fleet, tracking
 from app.modules.ambulances.schemas import (
     ActionReason,
     AmbulanceCreate,
@@ -46,6 +54,10 @@ from app.modules.ambulances.schemas import (
     AssignmentDetail,
     AssignmentSummary,
     CrewUpdate,
+    DestinationChangeCreate,
+    DestinationChangeOut,
+    DestinationOption,
+    DestinationReview,
     DispatchRequest,
     DutyUpdate,
     EligibleAmbulances,
@@ -66,6 +78,9 @@ fleet_router = APIRouter(prefix="/hospitals/me", tags=["ambulance fleet and disp
 operator_router = APIRouter(prefix="/operators/me", tags=["ambulance operator"])
 patient_router = APIRouter(prefix="/emergency-requests", tags=["emergency requests"])
 trip_router = APIRouter(prefix="/ambulance-assignments", tags=["ambulance trips"])
+destination_router = APIRouter(
+    prefix="/destination-change-requests", tags=["ambulance destination changes"]
+)
 
 FleetManager = Annotated[User, Depends(require_own_hospital(Permission.AMBULANCE_FLEET_MANAGE_OWN))]
 Dispatcher = Annotated[User, Depends(require_own_hospital(Permission.AMBULANCE_DISPATCH_OWN))]
@@ -264,6 +279,20 @@ def dispatch(
 
 
 @fleet_router.get(
+    "/destination-change-requests",
+    response_model=list[DestinationChangeOut],
+    summary="Destination changes my hospital is asked to review or is concerned by",
+    responses=errors(401, 403),
+)
+def hospital_destination_changes(
+    user: Dispatcher, db: DbSession, pending: bool = False
+) -> list[DestinationChangeOut]:
+    """Proposed to my hospital (approve or reject), or about a trip my hospital dispatched
+    or is the destination of. Pending requests first."""
+    return destinations.list_for_hospital(db, user, pending_only=pending)
+
+
+@fleet_router.get(
     "/ambulance-assignments",
     response_model=list[AssignmentSummary],
     summary="My hospital's ambulance trips",
@@ -405,6 +434,50 @@ def get_trail(assignment_id: uuid.UUID, user: Participant, db: DbSession) -> lis
     return tracking.trail(db, user, assignment_id)
 
 
+@trip_router.get(
+    "/{assignment_id}/destination-options",
+    response_model=list[DestinationOption],
+    summary="Hospitals this trip could be sent to instead",
+    responses=errors(401, 403, 404),
+)
+def destination_options(
+    assignment_id: uuid.UUID,
+    user: Participant,
+    db: DbSession,
+    q: Annotated[str | None, Query(max_length=80)] = None,
+) -> list[DestinationOption]:
+    """Approved, active hospitals other than the current destination, nearest first
+    (straight-line distance; not a travel time)."""
+    return destinations.destination_options(db, user, assignment_id, query=q)
+
+
+@trip_router.get(
+    "/{assignment_id}/destination-change-requests",
+    response_model=list[DestinationChangeOut],
+    summary="Destination change requests of a trip",
+    responses=errors(401, 403, 404),
+)
+def list_destination_changes(
+    assignment_id: uuid.UUID, user: Participant, db: DbSession
+) -> list[DestinationChangeOut]:
+    return destinations.list_for_assignment(db, user, assignment_id)
+
+
+@trip_router.post(
+    "/{assignment_id}/destination-change-requests",
+    response_model=DestinationChangeOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Ask for another destination hospital",
+    responses=errors(401, 403, 404, 409, 422),
+)
+def request_destination_change(
+    assignment_id: uuid.UUID, data: DestinationChangeCreate, user: Participant, db: DbSession
+) -> DestinationChangeOut:
+    """Patient, operator, dispatching or current destination hospital. The destination
+    changes only when the proposed hospital approves. One pending request per trip."""
+    return destinations.request_change(db, user, assignment_id, data)
+
+
 @trip_router.post(
     "/{assignment_id}/{action}",
     response_model=AssignmentDetail,
@@ -422,3 +495,62 @@ def assignment_action(
     arrive_hospital, complete. Hospitals: cancel (reason, before the patient is on
     board), arrive_hospital, complete. Patients cannot change a trip."""
     return assignments.act(db, user, assignment_id, action, data.reason if data else None)
+
+
+# ---------------------------------------------------------------------------
+# Destination change reviews (Stage 9)
+# ---------------------------------------------------------------------------
+
+
+@destination_router.get(
+    "/{change_id}",
+    response_model=DestinationChangeOut,
+    summary="One destination change request",
+    responses=errors(401, 403, 404),
+)
+def get_destination_change(
+    change_id: uuid.UUID, user: Participant, db: DbSession
+) -> DestinationChangeOut:
+    """Trip participants and the proposed hospital. The proposed hospital sees no patient
+    identity, coordinates or medical details."""
+    return destinations.get_change(db, user, change_id)
+
+
+@destination_router.post(
+    "/{change_id}/approve",
+    response_model=DestinationChangeOut,
+    summary="Approve: my hospital receives the patient",
+    responses=errors(401, 403, 404, 409, 422),
+)
+def approve_destination_change(
+    change_id: uuid.UUID, user: Dispatcher, db: DbSession, data: DestinationReview | None = None
+) -> DestinationChangeOut:
+    """Proposed hospital only. Changes the trip's destination, keeps the old one in the
+    history and recalculates the route (``route_available`` false when road routing is
+    unavailable; no ETA is invented)."""
+    return destinations.approve(db, user, change_id, data.reason if data else None)
+
+
+@destination_router.post(
+    "/{change_id}/reject",
+    response_model=DestinationChangeOut,
+    summary="Reject a destination change (reason required)",
+    responses=errors(401, 403, 404, 409, 422),
+)
+def reject_destination_change(
+    change_id: uuid.UUID, data: DestinationReview, user: Dispatcher, db: DbSession
+) -> DestinationChangeOut:
+    """Proposed hospital, or the dispatching hospital when someone else asked."""
+    return destinations.reject(db, user, change_id, data.reason)
+
+
+@destination_router.post(
+    "/{change_id}/cancel",
+    response_model=DestinationChangeOut,
+    summary="Withdraw my destination change request",
+    responses=errors(401, 403, 404, 409),
+)
+def cancel_destination_change(
+    change_id: uuid.UUID, user: Participant, db: DbSession
+) -> DestinationChangeOut:
+    return destinations.cancel(db, user, change_id)

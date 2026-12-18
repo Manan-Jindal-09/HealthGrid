@@ -23,8 +23,16 @@ Rules:
 - Ambulance and operator statuses follow the assignment; when it closes both return to
   "available" (the unique indexes prove they are on no other trip).
 - Unanswered assignments expire lazily (``AMBULANCE_ACCEPT_MINUTES``) when read or acted on.
-- Ownership: operators see their own assignments, hospitals their own dispatches,
-  patients assignments for their own requests. Anything else answers 404.
+- Ownership: operators see their own assignments, hospitals their own dispatches and
+  trips coming to them after an approved destination change, patients assignments for
+  their own requests. Anything else answers 404.
+- Destination (Stage 9): ``hospital_id`` is the dispatching hospital (owns the ambulance
+  and every action); ``destination_hospital_id`` is where the trip goes. A receiving
+  hospital that did not dispatch may only confirm arrival and completion
+  (``RECEIVING_ACTIONS``). Destination changes live in ``destinations.py``; when a trip
+  closes, a pending change request is marked ``superseded`` in the same transaction.
+- Every state change also writes an audit row (``app/modules/audit``) in the same
+  transaction.
 """
 
 import logging
@@ -32,7 +40,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -52,6 +60,8 @@ from app.database.models import (
     AmbulanceStatus,
     AmbulanceType,
     AssignmentStatus,
+    DestinationChangeRequest,
+    DestinationChangeStatus,
     EmergencyRequest,
     EmergencyRequestStatus,
     Hospital,
@@ -83,6 +93,8 @@ from app.modules.ambulances.schemas import (
     PickupInfo,
     RequestRef,
 )
+from app.modules.audit import service as audit
+from app.modules.audit.actions import AuditAction
 from app.modules.hospitals.service import ensure_hospital_writable, get_own_hospital
 from app.modules.patients.service import get_patient
 from app.realtime import events
@@ -124,6 +136,10 @@ TRANSITIONS: dict[str, tuple[frozenset[S], S, frozenset[UserRole]]] = {
     ),
 }
 REASON_REQUIRED = frozenset({"reject", "cancel"})
+# What a receiving hospital that did not dispatch the ambulance may do (Stage 9).
+RECEIVING_ACTIONS = frozenset({"arrive_hospital", "complete"})
+# A destination change is possible from dispatch until arrival at the hospital.
+DESTINATION_CHANGE_STATUSES = frozenset(ACTIVE_ASSIGNMENT_STATUSES - {S.ARRIVED_AT_HOSPITAL})
 # Once the patient is on board a trip can only finish at the hospital.
 ONBOARD_STATUSES = frozenset({S.PATIENT_ONBOARD, S.EN_ROUTE_TO_HOSPITAL, S.ARRIVED_AT_HOSPITAL})
 
@@ -241,7 +257,67 @@ def _transition(
     assignment.version += 1
     _sync_statuses(assignment, ambulance, operator)
     _record(db, assignment, previous, actor, reason)
+    hospitals = (assignment.hospital_id, assignment.destination_hospital_id)
+    audit.record(
+        db,
+        AuditAction.AMBULANCE_ASSIGNMENT_STATUS_CHANGED,
+        actor=actor,
+        resource_type="ambulance_assignment",
+        resource_id=assignment.id,
+        hospital_ids=hospitals,
+        description=f"Trip status changed from '{previous.value}' to '{target.value}'.",
+        metadata={"action": action, "previous_status": previous.value, "status": target.value},
+    )
+    if previous in TRACKING_STATUSES and target not in TRACKING_STATUSES:
+        audit.record(
+            db,
+            AuditAction.AMBULANCE_TRACKING_STOPPED,
+            actor=actor,
+            resource_type="ambulance_assignment",
+            resource_id=assignment.id,
+            hospital_ids=hospitals,
+            description="Location tracking ended with the trip.",
+            metadata={"status": target.value},
+        )
+    if target in CLOSED_ASSIGNMENT_STATUSES:
+        _supersede_pending_change(db, assignment, actor)
     return previous
+
+
+def _supersede_pending_change(
+    db: Session, assignment: AmbulanceAssignment, actor: User | None
+) -> None:
+    """A trip that closes cannot change destination any more."""
+    change = db.scalar(
+        select(DestinationChangeRequest)
+        .where(
+            DestinationChangeRequest.assignment_id == assignment.id,
+            DestinationChangeRequest.status == DestinationChangeStatus.PENDING,
+        )
+        .with_for_update()
+    )
+    if change is None:
+        return
+    change.status = DestinationChangeStatus.SUPERSEDED
+    change.review_reason = "The trip ended before the destination change was reviewed."
+    change.reviewed_at = now()
+    change.version += 1
+    audit.record(
+        db,
+        AuditAction.DESTINATION_CHANGE_SUPERSEDED,
+        actor=actor,
+        resource_type="destination_change_request",
+        resource_id=change.id,
+        hospital_ids=(
+            assignment.hospital_id,
+            change.current_hospital_id,
+            change.proposed_hospital_id,
+        ),
+        description="Destination change request closed because the trip ended.",
+        metadata={"assignment_id": assignment.id, "status": change.status.value},
+    )
+    # Published by publish_change() after the caller's commit.
+    assignment.__dict__.setdefault("_superseded_changes", []).append(change.id)
 
 
 def publish_change(db: Session, assignment: AmbulanceAssignment, previous: S | None) -> None:
@@ -268,7 +344,36 @@ def publish_change(db: Session, assignment: AmbulanceAssignment, previous: S | N
         version=assignment.version,
         patient_user_id=patient_user_id,
         operator_user_id=operator_user_id,
+        destination_hospital_id=assignment.destination_hospital_id,
     )
+    for change_id in assignment.__dict__.pop("_superseded_changes", []):
+        change = db.get(DestinationChangeRequest, change_id)
+        if change is None:
+            continue
+        names = dict(
+            db.execute(
+                select(Hospital.id, Hospital.name).where(
+                    Hospital.id.in_([change.current_hospital_id, change.proposed_hospital_id])
+                )
+            ).all()
+        )
+        events.destination_change_changed(
+            events.EventType.DESTINATION_CHANGE_SUPERSEDED,
+            change_id=change.id,
+            assignment_id=assignment.id,
+            status=change.status.value,
+            current_hospital=(
+                change.current_hospital_id,
+                names.get(change.current_hospital_id, ""),
+            ),
+            proposed_hospital=(
+                change.proposed_hospital_id,
+                names.get(change.proposed_hospital_id, ""),
+            ),
+            dispatching_hospital_id=assignment.hospital_id,
+            version=change.version,
+            user_ids=[patient_user_id, operator_user_id],
+        )
 
 
 def _expire_if_overdue(db: Session, assignment: AmbulanceAssignment) -> bool:
@@ -291,12 +396,32 @@ def _expire_if_overdue(db: Session, assignment: AmbulanceAssignment) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _allowed_actions(assignment: AmbulanceAssignment, role: UserRole) -> list[AssignmentAction]:
+def is_receiving_only(assignment: AmbulanceAssignment, user: User) -> bool:
+    """A hospital admin of the destination that did not dispatch the ambulance."""
+    return user.role is HOSPITAL and user.hospital_id != assignment.hospital_id
+
+
+def _allowed_actions(assignment: AmbulanceAssignment, viewer: User) -> list[AssignmentAction]:
+    if viewer.role not in (OPERATOR, HOSPITAL):
+        return []
+    receiving_only = is_receiving_only(assignment, viewer)
     return [
         action  # type: ignore[misc]
         for action, (sources, _, actors) in TRANSITIONS.items()
-        if role in actors and assignment.status in sources
+        if viewer.role in actors
+        and assignment.status in sources
+        and (not receiving_only or action in RECEIVING_ACTIONS)
     ]
+
+
+def can_request_destination_change(assignment: AmbulanceAssignment, viewer: User) -> bool:
+    """Patient, operator, dispatching or current destination hospital, while the trip
+    has not reached the hospital. A pending request is checked when submitting."""
+    return assignment.status in DESTINATION_CHANGE_STATUSES and viewer.role in (
+        UserRole.PATIENT,
+        OPERATOR,
+        HOSPITAL,
+    )
 
 
 def _history(
@@ -342,12 +467,17 @@ def _rounded(location: LastLocation | None, digits: int) -> LastLocation | None:
 def _detail(db: Session, assignment: AmbulanceAssignment, viewer: User) -> AssignmentDetail:
     db.refresh(assignment)
     request = db.get(EmergencyRequest, assignment.emergency_request_id)
-    hospital = db.get(Hospital, assignment.hospital_id)
+    hospital = db.get(Hospital, assignment.destination_hospital_id)
+    dispatcher = db.get(Hospital, assignment.hospital_id)
     ambulance = db.get(Ambulance, assignment.ambulance_id)
     assert request is not None and hospital is not None and ambulance is not None
+    assert dispatcher is not None
     db.refresh(ambulance)
     role = viewer.role
     staff_view = role in (OPERATOR, HOSPITAL)
+    # A receiving-only hospital gets no patient name or phone (it never received the
+    # request or its consent snapshot).
+    receiving_only = is_receiving_only(assignment, viewer)
     crew = None
     if role is HOSPITAL:
         operator_user = db.scalar(
@@ -358,7 +488,7 @@ def _detail(db: Session, assignment: AmbulanceAssignment, viewer: User) -> Assig
         if operator_user is not None:
             crew = CrewContact(full_name=operator_user.full_name, phone=operator_user.phone)
     patient_contact = None
-    if staff_view:
+    if staff_view and not receiving_only:
         patient_name = db.scalar(
             select(User.full_name)
             .join(Patient, Patient.user_id == User.id)
@@ -385,6 +515,14 @@ def _detail(db: Session, assignment: AmbulanceAssignment, viewer: User) -> Assig
             address_line=hospital.address_line,
             city=hospital.city,
         ),
+        dispatching_hospital=HospitalBrief(
+            id=dispatcher.id,
+            name=dispatcher.name,
+            address_line=dispatcher.address_line,
+            city=dispatcher.city,
+        ),
+        destination_changed_at=assignment.destination_changed_at,
+        can_request_destination_change=can_request_destination_change(assignment, viewer),
         ambulance=ambulance_brief(ambulance),
         operator=crew,
         pickup=PickupInfo(
@@ -417,7 +555,7 @@ def _detail(db: Session, assignment: AmbulanceAssignment, viewer: User) -> Assig
         # Patients see an approximate position (~10 m).
         last_location=_rounded(location, 4) if role is UserRole.PATIENT else location,
         gps_stale_after_seconds=get_settings().gps_stale_after_seconds,
-        allowed_actions=_allowed_actions(assignment, role) if role in (OPERATOR, HOSPITAL) else [],
+        allowed_actions=_allowed_actions(assignment, viewer),
         history=_history(db, assignment, viewer),
         version=assignment.version,
     )
@@ -433,7 +571,7 @@ def _summaries(db: Session, statement: Any) -> list[AssignmentSummary]:
         )
         .join(EmergencyRequest, EmergencyRequest.id == AA.emergency_request_id)
         .join(Ambulance, Ambulance.id == AA.ambulance_id)
-        .join(Hospital, Hospital.id == AA.hospital_id)
+        .join(Hospital, Hospital.id == AA.destination_hospital_id)
     ).all()
     return [
         AssignmentSummary(
@@ -473,7 +611,9 @@ def _find(
         operator = operator_profile(db, user)
         statement = statement.where(AA.operator_id == operator.id)
     elif user.role is HOSPITAL:
-        statement = statement.where(AA.hospital_id == user.hospital_id)
+        statement = statement.where(
+            or_(AA.hospital_id == user.hospital_id, AA.destination_hospital_id == user.hospital_id)
+        )
     elif user.role is UserRole.PATIENT:
         patient = get_patient(db, user.id)
         statement = statement.join(
@@ -515,6 +655,11 @@ def act(
             code="assignment_expired",
         )
     assignment = _find(db, user, assignment_id, for_update=True)
+    if is_receiving_only(assignment, user) and action not in RECEIVING_ACTIONS:
+        raise PermissionDeniedError(
+            "Only the hospital that dispatched this ambulance can do this.",
+            code="action_not_permitted",
+        )
     if user.role is OPERATOR and action == "accept":
         operator = operator_profile(db, user)
         if operator.status is OperatorStatus.SUSPENDED:
@@ -556,8 +701,11 @@ def list_for_operator(db: Session, user: User) -> list[AssignmentSummary]:
 
 
 def list_for_hospital(db: Session, user: User, *, active: bool | None) -> list[AssignmentSummary]:
+    """Own dispatches and trips coming to this hospital after a destination change."""
     _expire_scope(db, AA.hospital_id == user.hospital_id)
-    statement = select(AA).where(AA.hospital_id == user.hospital_id)
+    statement = select(AA).where(
+        or_(AA.hospital_id == user.hospital_id, AA.destination_hospital_id == user.hospital_id)
+    )
     if active is True:
         statement = statement.where(AA.status.in_(ACTIVE_ASSIGNMENT_STATUSES))
     elif active is False:
@@ -842,6 +990,7 @@ def dispatch(
     assignment = AmbulanceAssignment(
         emergency_request_id=request.id,
         hospital_id=hospital.id,
+        destination_hospital_id=hospital.id,
         ambulance_id=ambulance.id,
         operator_id=operator.id,
         assigned_by=user.id,
@@ -862,6 +1011,22 @@ def dispatch(
         ) from None
     _sync_statuses(assignment, ambulance, operator)
     _record(db, assignment, None, user, f"Ambulance {ambulance.ambulance_number} dispatched.")
+    audit.record(
+        db,
+        AuditAction.AMBULANCE_DISPATCHED,
+        actor=user,
+        resource_type="ambulance_assignment",
+        resource_id=assignment.id,
+        hospital_ids=(hospital.id,),
+        description=(
+            f"Ambulance {ambulance.ambulance_number} dispatched to {request.request_number}."
+        ),
+        metadata={
+            "emergency_request_id": request.id,
+            "ambulance_id": ambulance.id,
+            "required_capabilities": [c.value for c in data.required_capabilities],
+        },
+    )
     try:
         db.commit()
     except IntegrityError:

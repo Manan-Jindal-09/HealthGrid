@@ -190,14 +190,18 @@ def ambulance_assignment_changed(
     version: int,
     patient_user_id: uuid.UUID | None,
     operator_user_id: uuid.UUID | None,
+    destination_hospital_id: uuid.UUID | None = None,
 ) -> None:
-    """To the patient, the dispatching hospital and the operator. Ids and status only:
-    no coordinates, no reasons, no medical details (clients re-read via REST)."""
+    """To the patient, the dispatching and destination hospitals and the operator. Ids
+    and status only: no coordinates, no reasons, no medical details (clients re-read
+    via REST)."""
     targets = [
         channels.assignment(assignment_id),
         channels.request(request_id),
         channels.hospital(hospital_id),
     ]
+    if destination_hospital_id is not None and destination_hospital_id != hospital_id:
+        targets.append(channels.hospital(destination_hospital_id))
     if patient_user_id is not None:
         targets.append(channels.user(patient_user_id))
     if operator_user_id is not None:
@@ -253,4 +257,93 @@ def ambulance_updated(
             "status": status,
             "version": version,
         },
+    )
+
+
+# ---------------------------------------------------------------------------
+# Destination changes (Stage 9)
+# ---------------------------------------------------------------------------
+
+
+def _trip_targets(
+    assignment_id: uuid.UUID,
+    hospital_ids: list[uuid.UUID],
+    user_ids: list[uuid.UUID | None],
+) -> list[str]:
+    targets = [channels.assignment(assignment_id)]
+    targets += [channels.hospital(h) for h in dict.fromkeys(hospital_ids)]
+    targets += [channels.user(u) for u in dict.fromkeys(user_ids) if u is not None]
+    return targets
+
+
+def destination_change_changed(
+    event_type: EventType,
+    *,
+    change_id: uuid.UUID,
+    assignment_id: uuid.UUID,
+    status: str,
+    current_hospital: tuple[uuid.UUID, str],
+    proposed_hospital: tuple[uuid.UUID, str],
+    dispatching_hospital_id: uuid.UUID,
+    version: int,
+    user_ids: list[uuid.UUID | None],
+) -> None:
+    """To the trip's participants and the three hospitals concerned. Ids, status and
+    hospital names only: never the reason text, coordinates or patient details. The
+    proposed hospital learns only that a review is waiting."""
+    publish(
+        _trip_targets(
+            assignment_id,
+            [dispatching_hospital_id, current_hospital[0], proposed_hospital[0]],
+            user_ids,
+        ),
+        event_type,
+        {
+            "destination_change_id": str(change_id),
+            "assignment_id": str(assignment_id),
+            "status": status,
+            "current_hospital_id": str(current_hospital[0]),
+            "current_hospital_name": current_hospital[1],
+            "proposed_hospital_id": str(proposed_hospital[0]),
+            "proposed_hospital_name": proposed_hospital[1],
+            "version": version,
+        },
+    )
+
+
+def ambulance_destination_updated(
+    *,
+    assignment_id: uuid.UUID,
+    destination_hospital: tuple[uuid.UUID, str],
+    previous_hospital_id: uuid.UUID,
+    dispatching_hospital_id: uuid.UUID,
+    version: int,
+    user_ids: list[uuid.UUID | None],
+) -> None:
+    publish(
+        _trip_targets(
+            assignment_id,
+            [dispatching_hospital_id, previous_hospital_id, destination_hospital[0]],
+            user_ids,
+        ),
+        EventType.AMBULANCE_DESTINATION_UPDATED,
+        {
+            "assignment_id": str(assignment_id),
+            "destination_hospital_id": str(destination_hospital[0]),
+            "destination_hospital_name": destination_hospital[1],
+            "previous_hospital_id": str(previous_hospital_id),
+            "version": version,
+        },
+    )
+
+
+def ambulance_route_updated(
+    assignment_id: uuid.UUID, *, available: bool, provider: str | None
+) -> None:
+    """Route recalculated after a destination change. No geometry: clients re-read the
+    route endpoint (which also answers when routing is unavailable)."""
+    publish(
+        [channels.assignment(assignment_id)],
+        EventType.AMBULANCE_ROUTE_UPDATED,
+        {"assignment_id": str(assignment_id), "available": available, "provider": provider},
     )
