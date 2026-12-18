@@ -20,6 +20,10 @@ os.environ["RATE_LIMIT_ENABLED"] = "false"  # tests that need it switch it on
 os.environ["PASSWORD_RESET_DEV_EXPOSE_TOKEN"] = "true"
 os.environ["FRONTEND_URL"] = "http://localhost:5173"
 os.environ["BACKEND_CORS_ORIGINS"] = "http://localhost:5173,http://127.0.0.1:5173"
+# Never call the real Overpass API from tests; discovery tests use a local stub.
+os.environ["HOSPITAL_DISCOVERY_ENABLED"] = "false"
+os.environ["HOSPITAL_DISCOVERY_BACKGROUND_REFRESH"] = "false"  # tests switch it on
+os.environ["OVERPASS_API_URL"] = "http://127.0.0.1:9/overpass-disabled-in-tests"
 
 from collections.abc import Iterator  # noqa: E402
 from pathlib import Path  # noqa: E402

@@ -173,6 +173,28 @@ class Settings(BaseSettings):
     osrm_max_routes: int = Field(default=5, ge=0, le=25)
     osrm_cache_seconds: int = Field(default=300, ge=0, le=3600)
 
+    # ---------- Part 10: automatic hospital discovery (OpenStreetMap / Overpass) ----------
+    # Patients see hospitals found in public map data, registered with HealthGrid or not.
+    # Only rounded area centres are sent to Overpass, never a patient's exact location.
+    hospital_discovery_enabled: bool = True
+    overpass_api_url: str = "https://overpass-api.de/api/interpreter"
+    # Overpass is slow under load (tens of seconds is normal). Refreshes run in the
+    # background, so this never delays a patient's request.
+    overpass_timeout_seconds: float = Field(default=60.0, gt=0, le=180)
+    hospital_discovery_background_refresh: bool = True
+    # Retries only on timeouts, 429 and 5xx, with exponential backoff (1 s, 2 s, ...).
+    overpass_max_retries: int = Field(default=1, ge=0, le=3)
+    # The Overpass usage policy asks clients to identify themselves.
+    overpass_user_agent: str = "HealthGrid/0.1 (hospital discovery; self-hosted)"
+    # Upper bound for upstream requests from this deployment (all users together).
+    overpass_max_requests_per_minute: int = Field(default=6, ge=1, le=60)
+    # How long a refreshed area is reused before Overpass is asked again (seconds).
+    hospital_discovery_cache_ttl: int = Field(default=86_400, ge=60, le=30 * 86_400)
+    hospital_discovery_default_radius_km: int = Field(default=25, ge=1, le=50)
+    hospital_discovery_max_radius_km: int = Field(default=50, ge=1, le=50)
+    hospital_discovery_max_results: int = Field(default=100, ge=10, le=300)
+    hospital_discovery_searches_per_minute: int = Field(default=30, ge=1, le=300)
+
     # ---------- Stage 7: ambulance coordination and GPS ----------
     # An assignment not accepted within this time is cancelled automatically.
     ambulance_accept_minutes: int = Field(default=10, ge=1, le=120)
