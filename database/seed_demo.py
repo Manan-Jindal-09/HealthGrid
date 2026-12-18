@@ -19,12 +19,13 @@ Run from backend/ with the project venv:
 
 import os
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from seed_data import seed_hospitals  # noqa: E402
+from seed_data import CENTRE, KM_LAT, KM_LON, seed_hospitals  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 
 from app.core.config import get_settings  # noqa: E402
@@ -37,6 +38,9 @@ from app.database.models import (  # noqa: E402
     AmbulanceCapability,
     AmbulanceOperator,
     AmbulanceType,
+    DiscoveredHospital,
+    DiscoveryLinkStatus,
+    DiscoverySource,
     EmergencyPriority,
     EmergencyRequest,
     EmergencyRequestStatus,
@@ -47,6 +51,7 @@ from app.database.models import (  # noqa: E402
     User,
 )
 from app.modules.auth.schemas import validate_password_strength  # noqa: E402
+from app.modules.discovery.normalization import normalize_name  # noqa: E402
 from app.modules.emergencies.schemas import EmergencyRequestCreate  # noqa: E402
 from app.modules.emergencies.service import create_request  # noqa: E402
 
@@ -63,6 +68,28 @@ ACCOUNTS = {
     "patient": ("demo.patient@example.com", "Asha Demo (synthetic demo)", UserRole.PATIENT),
     "operator": ("demo.operator@example.com", "Ravi Crew (synthetic demo)", UserRole.AMBULANCE_OPERATOR),
 }  # fmt: skip
+
+# Part 10: (external id, name, km north, km east of Pune centre, emergency tag, linked to
+# the demo partner). Synthetic only: never real facilities.
+DISCOVERED = (
+    (
+        "synthetic:demo-1",
+        "Kothrud Community Hospital (synthetic, not on HealthGrid)",
+        -1.5,
+        -6.0,
+        "yes",
+        False,
+    ),
+    (
+        "synthetic:demo-2",
+        "Baner Road Hospital (synthetic, not on HealthGrid)",
+        6.0,
+        -5.0,
+        None,
+        False,
+    ),
+    ("synthetic:demo-3", "Riverside Multispecialty (synthetic)", 0, 0, "yes", True),
+)
 
 ACTIVE_STATUSES = (
     EmergencyRequestStatus.SUBMITTED,
@@ -185,6 +212,48 @@ def main() -> None:
                 idempotency_key=None,
             )
             created.append(f"emergency request {request.request_number}")
+
+        # Part 10: synthetic "discovered" hospitals (as if found in public map data), so the
+        # nearby-hospitals page shows both categories without calling the real provider.
+        # One of them is the map record of the demo partner (linked: listed once).
+        for external_id, name, km_north, km_east, emergency, linked in DISCOVERED:
+            if db.scalar(
+                select(DiscoveredHospital.id).where(
+                    DiscoveredHospital.source == DiscoverySource.SYNTHETIC,
+                    DiscoveredHospital.external_id == external_id,
+                )
+            ):
+                continue
+            lat = CENTRE[0] + km_north * KM_LAT
+            lon = CENTRE[1] + km_east * KM_LON
+            if linked:  # exactly at the partner's location, same name
+                lat, lon = hospital.latitude, hospital.longitude
+            db.add(
+                DiscoveredHospital(
+                    source=DiscoverySource.SYNTHETIC,
+                    external_id=external_id,
+                    name=name,
+                    normalized_name=normalize_name(name),
+                    location=point(lat, lon),
+                    city="Pune",
+                    state="Maharashtra",
+                    country="India",
+                    facility_type="hospital",
+                    emergency=emergency,
+                    specialties=[],
+                    external_metadata={"note": "synthetic demo record"},
+                    data_quality=55 if emergency else 40,
+                    is_simulated=True,
+                    link_status=DiscoveryLinkStatus.LINKED
+                    if linked
+                    else DiscoveryLinkStatus.UNLINKED,
+                    linked_hospital_id=hospital.id if linked else None,
+                    link_method="automatic" if linked else None,
+                    linked_at=datetime.now(UTC) if linked else None,
+                )
+            )
+            created.append(f"discovered hospital {external_id}")
+        db.commit()
 
     print(
         f"Synthetic hospitals: {counts[0]} created, {counts[2]} approved. "

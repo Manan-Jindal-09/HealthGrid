@@ -192,6 +192,38 @@ describe('Hospital matching', () => {
     expect(screen.queryByRole('heading', { name: 'Compare hospitals' })).not.toBeInTheDocument()
   })
 
+  it('lists nearby hospitals that are not on HealthGrid separately, unscored', async () => {
+    vi.mocked(matchingService.getLatestRecommendation).mockResolvedValue(
+      result({
+        nearby_not_on_healthgrid: [
+          {
+            discovered_id: 'disc-7',
+            name: 'Synthetic Unregistered',
+            city: 'Pune',
+            address: null,
+            latitude: 18.53,
+            longitude: 73.85,
+            distance_km: 1.1,
+            emergency: 'yes',
+            discovery_status: 'discovered_unverified',
+            source: 'openstreetmap',
+            external_id: 'osm:node:301',
+            is_simulated: false,
+          },
+        ],
+        discovery: { status: 'fresh', refreshed_at: null, message: 'Refreshed.', attribution: 'Hospital locations © OpenStreetMap contributors' },
+      }),
+    )
+    renderApp('/patient/matching/req-1')
+    const section = await screen.findByRole('region', { name: /Nearby hospitals not on HealthGrid \(1\)/ })
+    expect(within(section).getByRole('link', { name: 'Synthetic Unregistered' })).toHaveAttribute(
+      'href',
+      '/patient/discovered-hospitals/disc-7',
+    )
+    expect(within(section).getByText(/availability is unknown/)).toBeInTheDocument()
+    expect(within(section).queryByText(/Rank/)).not.toBeInTheDocument()
+  })
+
   it('sends the request to the chosen hospital through the existing workflow', async () => {
     vi.mocked(matchingService.getLatestRecommendation).mockResolvedValue(result())
     vi.mocked(emergencyService.selectHospitalForRequest).mockResolvedValue(makeRequestDetail())

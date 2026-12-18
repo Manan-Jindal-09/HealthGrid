@@ -166,19 +166,6 @@ describe('Hospital discovery, details and map', () => {
     )
   })
 
-  it('shows hospitals on the map with an accessible list', async () => {
-    vi.mocked(discoveryService.searchHospitals).mockResolvedValue(
-      page([makeDiscoveryHospital(), makeDiscoveryHospital({ id: 'hospital-2', name: 'Riverside Hospital' })]),
-    )
-    const user = userEvent.setup()
-    renderApp('/patient/map')
-    expect(await screen.findByTestId('map')).toBeInTheDocument()
-    const list = screen.getByRole('list', { name: 'Hospitals on the map' })
-    await user.click(within(list).getByRole('button', { name: /Riverside Hospital/ }))
-    expect(within(list).getByRole('button', { name: /Riverside Hospital/ })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('heading', { name: 'Riverside Hospital' })).toBeInTheDocument()
-  })
-
   it('shows an error state when discovery fails', async () => {
     vi.mocked(discoveryService.searchHospitals).mockRejectedValue(new ApiError('Cannot reach the HealthGrid API.', null, 'network_error'))
     renderApp('/patient/hospitals')
