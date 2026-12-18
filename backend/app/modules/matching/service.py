@@ -32,6 +32,7 @@ from app.database.models import (
 )
 from app.modules.audit import service as audit
 from app.modules.audit.actions import AuditAction
+from app.modules.discovery import service as discovery_service
 from app.modules.matching import distance, engine
 from app.modules.matching.config import (
     ALGORITHM_VERSION,
@@ -49,6 +50,7 @@ from app.modules.matching.requirements import (
 from app.modules.matching.schemas import (
     CriteriaOut,
     DepartmentMatchOut,
+    DiscoveryInfo,
     DistanceInfo,
     EtaInfo,
     ExcludedHospital,
@@ -60,6 +62,7 @@ from app.modules.matching.schemas import (
     RequirementOut,
     RoutingInfo,
     ScoreDimension,
+    UnregisteredNearby,
 )
 from app.modules.matching.scoring import effective_weights
 from app.modules.matching.types import (
@@ -351,6 +354,17 @@ def run_matching(db: Session, user: User, data: MatchingRequest) -> MatchingResu
         )
     limitations.extend(notes)
 
+    # Part 10: hospitals near the request that are not on HealthGrid. Listed, never scored.
+    unregistered, provider = discovery_service.nearby_unregistered(
+        db, request.latitude, request.longitude, radius_km
+    )
+    if unregistered:
+        limitations.append(
+            "Hospitals found in OpenStreetMap that are not on HealthGrid are listed "
+            "separately: their resource availability is unknown and they cannot receive a "
+            "request through HealthGrid."
+        )
+
     recommendation_id = uuid.uuid4()
     version = config_version(config)
     result = MatchingResult(
@@ -406,6 +420,29 @@ def run_matching(db: Session, user: User, data: MatchingRequest) -> MatchingResu
             else "Routing is not configured.",
         ),
         limitations=limitations,
+        nearby_not_on_healthgrid=[
+            UnregisteredNearby(
+                discovered_id=item.id,
+                name=item.name,
+                city=item.city,
+                address=item.address,
+                latitude=item.latitude,
+                longitude=item.longitude,
+                distance_km=item.distance_km,
+                emergency=item.emergency,
+                discovery_status=item.discovery_status,
+                source=item.sources[0].source,
+                external_id=item.sources[0].external_id or "",
+                is_simulated=item.is_simulated,
+            )
+            for item in unregistered
+        ],
+        discovery=DiscoveryInfo(
+            status=provider.status,
+            refreshed_at=provider.refreshed_at,
+            message=provider.message,
+            attribution=provider.attribution,
+        ),
     )
     db.add(
         HospitalMatchingRun(

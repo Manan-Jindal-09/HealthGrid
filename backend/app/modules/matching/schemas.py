@@ -181,6 +181,32 @@ class RoutingInfo(BaseModel):
     note: str
 
 
+class UnregisteredNearby(BaseModel):
+    """A nearby hospital found in public map data that is not a HealthGrid partner
+    (Part 10). Not scored and not selectable: its resources are unknown and it cannot
+    receive a request through HealthGrid. No contact details are stored with the run."""
+
+    discovered_id: uuid.UUID
+    name: str | None
+    city: str | None
+    address: str | None
+    latitude: float
+    longitude: float
+    distance_km: float | None
+    emergency: Literal["yes", "no", "unknown"]
+    discovery_status: str
+    source: str
+    external_id: str
+    is_simulated: bool
+
+
+class DiscoveryInfo(BaseModel):
+    status: str
+    refreshed_at: datetime | None
+    message: str
+    attribution: str
+
+
 class MatchingResult(BaseModel):
     recommendation_id: uuid.UUID
     emergency_request_id: uuid.UUID
@@ -204,3 +230,6 @@ class MatchingResult(BaseModel):
     candidates_considered: int
     routing: RoutingInfo
     limitations: list[str]
+    # Part 10: nearby hospitals that never registered (unscored). Empty for older runs.
+    nearby_not_on_healthgrid: list[UnregisteredNearby] = Field(default_factory=list)
+    discovery: DiscoveryInfo | None = None
