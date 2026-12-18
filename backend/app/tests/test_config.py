@@ -42,6 +42,8 @@ PRODUCTION_SAFE = {
     "environment": "production",
     "password_reset_dev_expose_token": False,
     "rate_limit_enabled": True,
+    "backend_cors_origins": "https://healthgrid.example.org",
+    "frontend_url": "https://healthgrid.example.org",
 }
 
 
@@ -67,3 +69,46 @@ def test_unsafe_auth_settings_are_rejected_in_production(override: dict, message
 def test_samesite_none_requires_a_secure_cookie() -> None:
     with pytest.raises(ValidationError, match="requires a Secure cookie"):
         make_settings(environment="development", refresh_cookie_samesite="none")
+
+
+# ---------------------------------------------------------------------------
+# Stage 8: deployment safety
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        ({"backend_cors_origins": ""}, "BACKEND_CORS_ORIGINS"),
+        ({"backend_cors_origins": "http://healthgrid.example.org"}, "https://"),
+        ({"frontend_url": "http://healthgrid.example.org"}, "https://"),
+        ({"debug": True}, "DEBUG"),
+    ],
+)
+def test_unsafe_deployment_settings_are_rejected(override: dict, message: str) -> None:
+    for environment in ("staging", "production"):
+        with pytest.raises(ValidationError, match=message):
+            make_settings(**{**PRODUCTION_SAFE, "environment": environment, **override})
+
+
+def test_plain_http_is_allowed_for_localhost_only() -> None:
+    local = "http://localhost:8080"
+    settings = make_settings(
+        **{**PRODUCTION_SAFE, "backend_cors_origins": local, "frontend_url": local}
+    )
+    assert settings.cors_origins == [local]
+
+
+def test_api_docs_are_off_in_production_unless_enabled() -> None:
+    assert make_settings(**PRODUCTION_SAFE).docs_enabled is False
+    assert make_settings(**{**PRODUCTION_SAFE, "api_docs_enabled": True}).docs_enabled is True
+    assert make_settings(environment="development").docs_enabled is True
+
+
+def test_missing_secrets_fail_fast(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SECRET_KEY", raising=False)
+    monkeypatch.delenv("POSTGRES_PASSWORD", raising=False)
+    with pytest.raises(ValidationError, match="secret_key"):
+        Settings(_env_file=None, postgres_password="x")  # type: ignore[call-arg]
+    with pytest.raises(ValidationError, match="postgres_password"):
+        Settings(_env_file=None, secret_key="x" * 40)  # type: ignore[call-arg]

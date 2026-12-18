@@ -15,7 +15,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.config import get_settings
 from app.core.redis_client import create_probe_client
 from app.database.connection import engine
-from app.modules.health.schemas import DependencyHealth, HealthDependencies, HealthResponse
+from app.modules.health.schemas import (
+    DependencyHealth,
+    HealthDependencies,
+    HealthResponse,
+    ReadinessResponse,
+)
 
 logger = logging.getLogger("healthgrid.health")
 
@@ -85,3 +90,13 @@ def build_health_report() -> HealthResponse:
         timestamp=datetime.now(UTC),
         dependencies=dependencies,
     )
+
+
+def build_readiness() -> ReadinessResponse:
+    """Readiness for load balancers: both dependencies must answer, and PostGIS must exist."""
+    database = check_database()
+    if database.status == "up" and database.details.get("postgis_version") == "not installed":
+        database = DependencyHealth(status="down", error="PostGIS extension missing.")
+    checks = {"database": database.status, "redis": check_redis().status}
+    ready = all(value == "up" for value in checks.values())
+    return ReadinessResponse(status="ready" if ready else "not_ready", checks=checks)

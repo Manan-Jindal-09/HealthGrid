@@ -17,6 +17,11 @@ from redis.retry import Retry
 from app.core.config import get_settings
 
 
+def redis_password() -> str | None:
+    secret = get_settings().redis_password
+    return secret.get_secret_value() if secret else None
+
+
 @lru_cache
 def get_redis() -> redis.Redis:
     """Shared application client: short timeouts, a couple of quick retries."""
@@ -25,6 +30,7 @@ def get_redis() -> redis.Redis:
         host=settings.redis_host,
         port=settings.redis_port,
         db=settings.redis_db,
+        password=redis_password(),
         decode_responses=True,
         socket_connect_timeout=settings.redis_timeout_seconds,
         socket_timeout=settings.redis_timeout_seconds,
@@ -42,6 +48,7 @@ def create_probe_client() -> redis.Redis:
         host=settings.redis_host,
         port=settings.redis_port,
         db=settings.redis_db,
+        password=redis_password(),
         decode_responses=True,
         socket_connect_timeout=settings.health_check_timeout_seconds,
         socket_timeout=settings.health_check_timeout_seconds,

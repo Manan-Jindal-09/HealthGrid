@@ -8,6 +8,7 @@ Settings are validated by Pydantic at startup, so a missing or malformed
 value fails fast with a clear error instead of breaking at runtime.
 """
 
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -41,6 +42,15 @@ class Settings(BaseSettings):
     secret_key: SecretStr = Field(min_length=32)
     # Comma-separated origins, e.g. "http://localhost:5173,http://127.0.0.1:5173"
     backend_cors_origins: str = ""
+    # Swagger/ReDoc/OpenAPI. Default: on everywhere except production.
+    api_docs_enabled: bool | None = None
+    # Largest accepted HTTP request body. The API only takes small JSON documents.
+    max_request_body_bytes: int = Field(default=1_048_576, ge=1024, le=10_485_760)
+
+    # ---------- Logging ----------
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    # "json": one JSON object per line (production); "text": human-readable (development).
+    log_format: Literal["text", "json"] = "text"
 
     # ---------- PostgreSQL ----------
     postgres_db: str = "healthgrid_db"
@@ -55,6 +65,8 @@ class Settings(BaseSettings):
     redis_host: str = "127.0.0.1"
     redis_port: int = 6380
     redis_db: int = 0
+    # Optional locally; required by the production compose file.
+    redis_password: SecretStr | None = None
     redis_timeout_seconds: float = 2.0
     redis_max_retries: int = 2
 
@@ -209,6 +221,22 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def _enforce_safe_deployment_settings(self) -> "Settings":
+        if self.environment in ("staging", "production"):
+            if self.debug:
+                raise ValueError("DEBUG must be false outside development/test.")
+            if not self.cors_origins:
+                raise ValueError("BACKEND_CORS_ORIGINS must list the site's public origin.")
+            for origin in [*self.cors_origins, self.frontend_url]:
+                if origin.startswith("https://") or _is_local_origin(origin):
+                    continue
+                raise ValueError(
+                    f"{origin!r} must use https:// outside development/test "
+                    "(plain http is allowed only for localhost)."
+                )
+        return self
+
+    @model_validator(mode="after")
     def _freshness_thresholds_in_order(self) -> "Settings":
         if self.resource_fresh_max_minutes >= self.resource_aging_max_minutes:
             raise ValueError(
@@ -225,6 +253,12 @@ class Settings(BaseSettings):
         if self.refresh_cookie_secure is not None:
             return self.refresh_cookie_secure
         return self.environment not in ("development", "test")
+
+    @property
+    def docs_enabled(self) -> bool:
+        if self.api_docs_enabled is not None:
+            return self.api_docs_enabled
+        return self.environment != "production"
 
     @property
     def is_dev_like(self) -> bool:
@@ -246,6 +280,10 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.environment == "production"
+
+
+def _is_local_origin(origin: str) -> bool:
+    return re.fullmatch(r"http://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?", origin) is not None
 
 
 @lru_cache

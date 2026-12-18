@@ -96,6 +96,14 @@ class RateLimitExceededError(AppError):
         )
 
 
+class PayloadTooLargeError(AppError):
+    status_code = status.HTTP_413_CONTENT_TOO_LARGE
+    code = "payload_too_large"
+
+    def __init__(self, limit_bytes: int) -> None:
+        super().__init__("The request body is too large.", details={"max_bytes": limit_bytes})
+
+
 class ServiceUnavailableError(AppError):
     status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     code = "service_unavailable"
@@ -163,7 +171,14 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
         # Log the full traceback server-side; never leak internals to clients.
         logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+        from app.core.request_context import current_request_id
+
+        # The request id lets support find the server-side log line; nothing else leaks.
+        request_id = current_request_id()
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content=_error_body("internal_error", "An unexpected error occurred."),
+            content=_error_body(
+                "internal_error", "An unexpected error occurred.", {"request_id": request_id}
+            ),
+            headers={"X-Request-ID": request_id},
         )

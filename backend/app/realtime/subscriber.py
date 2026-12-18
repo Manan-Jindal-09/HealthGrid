@@ -19,6 +19,7 @@ from redis.backoff import NoBackoff
 from redis.exceptions import RedisError
 
 from app.core.config import get_settings
+from app.core.redis_client import redis_password
 from app.realtime.manager import ConnectionManager
 from app.realtime.publisher import bus_channel
 from app.realtime.schemas import BusMessage
@@ -43,6 +44,7 @@ class RedisSubscriber:
             host=settings.redis_host,
             port=settings.redis_port,
             db=settings.redis_db,
+            password=redis_password(),
             decode_responses=True,
             socket_connect_timeout=settings.redis_timeout_seconds,
             # No library retries: this loop has its own backoff and must notice
