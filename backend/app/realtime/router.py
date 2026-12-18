@@ -143,7 +143,9 @@ async def websocket_endpoint(websocket: WebSocket, ticket: str | None = None) ->
                 close_code, close_reason = 1009, "message too big or not text"
                 break
 
-            if time.monotonic() - last_check > settings.ws_session_check_seconds:
+            # >=: a threshold of 0 checks every message (time.monotonic() on Windows has
+            # ~15.6 ms resolution, so elapsed time can be exactly 0).
+            if time.monotonic() - last_check >= settings.ws_session_check_seconds:
                 last_check = time.monotonic()
                 if not await run_in_threadpool(authorization.still_valid, identity):
                     manager.send(connection, _envelope(
