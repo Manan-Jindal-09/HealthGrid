@@ -567,3 +567,28 @@ changing its scope. Details live in `docs/architecture.md` and `docs/api_documen
 - The patient selects the hospital through the existing request workflow; no automatic
   assignment or acceptance. Every run is stored append-only (`hospital_matching_runs`).
 - Details: `docs/matching-engine.md`.
+
+### Module 6 — Ambulance coordination and routing (Stage 7, complete except destination change)
+
+- Operators join by single-use invitation, attached to a hospital fleet
+  (`invite-operator --hospital`). The spec's "approved ambulance registration" is realised as
+  the hospital's own fleet: the hospital registers ambulances and picks the crew. There is no
+  public operator registration and no separate ambulance portal; the operator view is a
+  role-protected area of the same app.
+- Statuses: the spec's eight ambulance statuses map to the assignment state machine
+  (pending_operator_acceptance, accepted, rejected, en_route_to_pickup, arrived_at_pickup,
+  patient_onboard, en_route_to_hospital, arrived_at_hospital, completed, cancelled) and the
+  derived ambulance statuses (available, assigned, en_route_to_pickup, at_pickup,
+  transporting, at_hospital, out_of_service).
+- Assignment is an explicit hospital decision for an accepted request (the patient can only
+  ask), never automatic. The operator accepts or rejects; one active trip per ambulance,
+  operator and request.
+- GPS: the operator's browser sends positions only after they start sharing on an accepted
+  trip. The server validates, orders and rate-limits them, keeps a thinned 30-day history,
+  and pushes positions over the Stage 5 WebSocket to trip participants only.
+- Routing: OSRM route and ETA when `OSRM_BASE_URL` is configured; otherwise straight-line
+  distances and no ETA. Never traffic-aware, never invented.
+- **Not built yet:** the alternative/destination-change workflow (spec Module 6, item 12, and
+  the dynamic rerouting steps). Today a hospital cancels the trip before pickup and the
+  request goes through the normal flow again. Needs the owner's decision.
+- Details: `docs/ambulance-coordination.md`.

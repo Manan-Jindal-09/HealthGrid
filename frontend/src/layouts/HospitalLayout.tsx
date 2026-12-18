@@ -1,4 +1,5 @@
 import {
+  Ambulance,
   BedDouble,
   Building2,
   ClipboardCheck,
@@ -13,6 +14,7 @@ import { PortalLayout, type PortalNavItem } from './PortalLayout'
 const NAV: PortalNavItem[] = [
   { to: '/hospital/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/hospital/requests', label: 'Emergency requests', icon: Siren },
+  { to: '/hospital/ambulances', label: 'Ambulances', icon: Ambulance },
   { to: '/hospital/profile', label: 'Hospital profile', icon: Building2 },
   { to: '/hospital/departments', label: 'Departments', icon: Users },
   { to: '/hospital/specialists', label: 'Specialists', icon: Stethoscope },

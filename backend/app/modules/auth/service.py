@@ -35,7 +35,7 @@ from app.core.security import (
     verify_password,
     verify_password_against_dummy,
 )
-from app.database.models import Patient, User
+from app.database.models import AmbulanceOperator, Patient, User
 from app.modules.auth import one_time_tokens, sessions
 from app.modules.auth.one_time_tokens import IssuedToken, TokenPurpose
 from app.modules.auth.schemas import (
@@ -161,11 +161,13 @@ def register_patient(db: Session, data: PatientRegisterRequest, *, client_ip: st
     return user
 
 
-def create_operator_invitation(db: Session, *, email: str, invited_by: str) -> IssuedToken:
+def create_operator_invitation(
+    db: Session, *, email: str, invited_by: str, hospital_id: uuid.UUID | None = None
+) -> IssuedToken:
     """Controlled onboarding: authorized platform staff invite an ambulance operator.
 
-    Called from the management CLI. Stage 7 adds an API for this once ambulances
-    exist, so an invitation can also be tied to a registered ambulance.
+    Called from the management CLI. ``hospital_id`` (Stage 7) attaches the new operator
+    to that hospital's ambulance fleet when the account is created.
     """
     email = email.strip().lower()
     if _email_taken(db, email):
@@ -179,6 +181,8 @@ def create_operator_invitation(db: Session, *, email: str, invited_by: str) -> I
             "role": UserRole.AMBULANCE_OPERATOR.value,
             "invited_by": invited_by,
             "created_at": _now().isoformat(),
+            # Redis hashes hold strings only: an empty value means "no fleet yet".
+            "hospital_id": str(hospital_id) if hospital_id else "",
         },
         ttl_seconds=settings.invitation_expire_hours * 3600,
     )
@@ -220,6 +224,20 @@ def register_operator(db: Session, data: OperatorRegisterRequest, *, client_ip: 
         full_name=data.full_name,
         role=UserRole.AMBULANCE_OPERATOR,
         terms_accepted_at=_now(),
+    )
+    # Stage 7: the operator profile (fleet from the invitation, off duty) is created in
+    # the same transaction as the account.
+    hospital_id = payload.get("hospital_id")
+    db.add(user)
+    try:
+        db.flush()  # the user row first: the profile references it
+    except IntegrityError as exc:
+        db.rollback()
+        raise _email_conflict() from exc
+    db.add(
+        AmbulanceOperator(
+            user_id=user.id, hospital_id=uuid.UUID(hospital_id) if hospital_id else None
+        )
     )
     user = _commit_new_user(db, user)
     logger.info("Ambulance operator registered from invitation user_id=%s", user.id)

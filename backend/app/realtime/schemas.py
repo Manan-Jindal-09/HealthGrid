@@ -31,6 +31,20 @@ class EventType(StrEnum):
     EMERGENCY_REQUEST_STATUS_CHANGED = "emergency_request.status_changed"
     # Verification
     HOSPITAL_VERIFICATION_CHANGED = "hospital.verification_changed"
+    # Ambulance coordination (Stage 7)
+    AMBULANCE_REQUESTED = "ambulance.requested"
+    AMBULANCE_UPDATED = "ambulance.updated"
+    AMBULANCE_ASSIGNMENT_CREATED = "ambulance.assignment_created"
+    AMBULANCE_ASSIGNMENT_ACCEPTED = "ambulance.assignment_accepted"
+    AMBULANCE_ASSIGNMENT_REJECTED = "ambulance.assignment_rejected"
+    AMBULANCE_EN_ROUTE_TO_PICKUP = "ambulance.en_route_to_pickup"
+    AMBULANCE_ARRIVED_AT_PICKUP = "ambulance.arrived_at_pickup"
+    AMBULANCE_PATIENT_ONBOARD = "ambulance.patient_onboard"
+    AMBULANCE_EN_ROUTE_TO_HOSPITAL = "ambulance.en_route_to_hospital"
+    AMBULANCE_ARRIVED_AT_HOSPITAL = "ambulance.arrived_at_hospital"
+    AMBULANCE_TRIP_COMPLETED = "ambulance.trip_completed"
+    AMBULANCE_ASSIGNMENT_CANCELLED = "ambulance.assignment_cancelled"
+    AMBULANCE_LOCATION_UPDATED = "ambulance.location_updated"
 
 
 class EventEnvelope(BaseModel):

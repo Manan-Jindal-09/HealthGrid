@@ -109,8 +109,10 @@ Channel names are logical names, not Redis channels. They match a fixed grammar
 | `request:{request_id}` | the patient who owns it; the assigned hospital's admins once it has been sent (never while `submitted`) | no |
 | `public:hospital:{hospital_id}` | any signed-in user; only **approved, active** hospitals | no |
 | `public:resources` | any signed-in user (public availability of approved hospitals) | no |
+| `assignment:{assignment_id}` (Stage 7) | the trip's operator, the dispatching hospital's admins, the requesting patient | no |
 
-Ambulance operators get only their own `user:` channel. Stage 7 will add assignment channels.
+Ambulance operators get their own `user:` channel automatically and may join `assignment:`
+channels of their own trips only.
 
 Client messages are `{"type": "subscribe" | "unsubscribe" | "ping", "channel"?: string}`.
 Default channels cannot be unsubscribed. Each connection may hold at most 50 channels.
@@ -198,6 +200,19 @@ specific event is followed by a generic `emergency_request.status_changed`, whic
 `previous_status`, `action` and `updated_at`. It **never** carries reviewer notes or
 rejection reasons: admins read those on the verification page. Resource verification uses
 `resource.verification_changed` (above).
+
+### Ambulance events (Stage 7)
+
+| Event | Channels | Data |
+|---|---|---|
+| `ambulance.requested` | `hospital:{id}`, `request:{id}`, patient's `user:` | `request_id`, `request_number`, `hospital_id`, `ambulance_requested_at` |
+| `ambulance.updated` | `hospital:{id}` (owning hospital only) | `hospital_id`, `ambulance_id`, `status`, `version` |
+| `ambulance.assignment_created`, `…_accepted`, `…_rejected`, `ambulance.en_route_to_pickup`, `ambulance.arrived_at_pickup`, `ambulance.patient_onboard`, `ambulance.en_route_to_hospital`, `ambulance.arrived_at_hospital`, `ambulance.trip_completed`, `ambulance.assignment_cancelled` | `assignment:{id}`, `request:{id}`, `hospital:{id}`, patient's and operator's `user:` | `assignment_id`, `request_id`, `hospital_id`, `ambulance_id`, `ambulance_number`, `status`, `previous_status`, `version` |
+| `ambulance.location_updated` | `assignment:{id}` only | `assignment_id`, `ambulance_id`, `latitude`/`longitude` (4 decimals), `accuracy_m`, `heading`, `speed_mps`, `recorded_at`, `server_received_at` |
+
+No event carries names, phone numbers, reasons, notes or medical text. Location events are
+published after the commit and only for accepted fixes. Clients ignore a fix whose
+`server_received_at` is older than the one shown. Details: `docs/ambulance-coordination.md`.
 
 ## 5. Backend components
 

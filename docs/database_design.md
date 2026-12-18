@@ -42,10 +42,15 @@ erDiagram
   emergency_requests ||--o{ emergency_request_history : "status timeline"
   emergency_requests ||--o{ hospital_recommendations : "produces (Stage 6)"
   hospitals ||--o{ hospital_recommendations : ranked_in
-  users |o--o| ambulances : "operates (Stage 7)"
+  users ||--o| ambulance_operators : "operator profile (Stage 7)"
+  hospitals ||--o{ ambulance_operators : "fleet crew"
+  hospitals ||--o{ ambulances : "owns fleet"
+  ambulance_operators |o--o| ambulances : crews
   ambulances ||--o{ ambulance_assignments : serves
+  ambulance_operators ||--o{ ambulance_assignments : drives
   emergency_requests ||--o{ ambulance_assignments : fulfilled_by
-  ambulances ||--o{ ambulance_locations : tracks
+  ambulance_assignments ||--o{ ambulance_assignment_history : "status timeline"
+  ambulance_assignments ||--o{ ambulance_location_history : "thinned GPS trail"
 ```
 
 ## 3. Enumerations
@@ -71,8 +76,11 @@ erDiagram
 | `emergency_request_type` | general_emergency, icu_requirement, hospital_admission, oxygen_support, ventilator_support, diagnostic_assistance, other (implemented) |
 | `emergency_priority` | critical, high, medium, low (patient-reported; implemented) |
 | `emergency_request_status` | submitted, pending_hospital_review, accepted, declined, cancelled, completed, expired (implemented) |
-| `ambulance_status` | available, assigned, en_route_to_patient, patient_picked_up, en_route_to_hospital, arrived, out_of_service |
-| `assignment_status` | proposed, accepted, declined, en_route_to_patient, patient_picked_up, en_route_to_hospital, arrived, completed, cancelled |
+| `operator_status` | available, assigned, on_trip, offline, suspended (implemented) |
+| `ambulance_type` | bls, als, patient_transport, other (implemented) |
+| `ambulance_capability` | basic_first_aid, oxygen, stretcher, cardiac_monitor, defibrillator, advanced_life_support, wheelchair_access (implemented; stored as an array) |
+| `ambulance_status` | available, assigned, en_route_to_pickup, at_pickup, transporting, at_hospital, out_of_service (implemented) |
+| `ambulance_assignment_status` | pending_operator_acceptance, accepted, rejected, en_route_to_pickup, arrived_at_pickup, patient_onboard, en_route_to_hospital, arrived_at_hospital, completed, cancelled (implemented) |
 
 ## 4. Tables
 
@@ -256,21 +264,44 @@ table: a run is always read as a whole ("what did the patient see"), the snapsho
 self-describing through `algorithm_version`, and no query needs per-hospital columns. It
 holds no patient coordinates, phone or medical text. Details: `docs/matching-engine.md`.
 
-### ambulances (Stage 7)
-`id uuid PK` · `registration_number UNIQUE` · `vehicle_type (BLS/ALS)` · `owner_hospital_id FK NULL` ·
-`operator_user_id FK→users UNIQUE NULL` · `status` · `current_location geography(Point) [GIST]` ·
-`location_updated_at` · `has_oxygen` · `has_ventilator` · `is_simulated` · timestamps · `deleted_at`.
+### ambulance_operators (implemented, Stage 7)
+`id uuid PK` · `user_id FK→users UNIQUE` · `hospital_id FK→hospitals NULL` (fleet) ·
+`license_number` · `status operator_status` · `suspended_reason` · timestamps.
+Created with the operator account (invitation registration). No medical qualifications stored.
 
-### ambulance_assignments (Stage 7)
-`id uuid PK` · `ambulance_id FK` · `emergency_request_id FK` · `destination_hospital_id FK` ·
-`status` · `route_geojson jsonb` · `eta_seconds` · `destination_change_count` ·
-`proposed_at` · `accepted_at` · `picked_up_at` · `arrived_at` · `completed_at` ·
-partial `UNIQUE (ambulance_id)` and `UNIQUE (emergency_request_id)` while active.
+### ambulances (implemented, Stage 7)
+`id uuid PK` · `hospital_id FK` · `ambulance_number UNIQUE` · `vehicle_registration_number UNIQUE` ·
+`ambulance_type` · `capacity` (CHECK 1–10) · `capabilities ambulance_capability[]` · `status` ·
+`current_operator_id FK→ambulance_operators UNIQUE NULL` · `base_location geography(Point) NULL` ·
+`current_location geography(Point) NULL [GIST]` · `location_accuracy_m` · `location_heading` ·
+`location_speed_mps` · `location_recorded_at` · `last_location_update` (server receive time) ·
+`is_simulated` · `is_active` · `version` · timestamps.
 
-### ambulance_locations (Stage 7, append-only)
-`id bigint PK` · `ambulance_id FK` · `assignment_id FK NULL` · `location geography(Point)` ·
-`speed_mps` · `heading` · `accuracy_m` · `recorded_at` · `received_at` ·
-`INDEX (ambulance_id, recorded_at DESC)`.
+### ambulance_assignments (implemented, Stage 7)
+`id uuid PK` · `emergency_request_id FK` · `hospital_id FK` (destination, dispatching hospital) ·
+`ambulance_id FK` · `operator_id FK` · `assigned_by FK→users` · `pickup_location geography(Point)` ·
+`destination_location geography(Point)` · `required_capabilities[]` · `status` · `dispatch_note` ·
+`respond_by` · `assigned_at` · `accepted_at` · `departed_at` · `arrived_at_pickup_at` ·
+`pickup_confirmed_at` · `arrived_at` · `completed_at` · `rejected_at` / `rejection_reason` ·
+`cancelled_at` / `cancellation_reason` · `version` · timestamps.
+Partial unique indexes `WHERE status NOT IN ('rejected','completed','cancelled')` on
+`ambulance_id`, `operator_id` and `emergency_request_id`: one active trip per ambulance,
+operator and request.
+
+### ambulance_assignment_history (implemented, append-only)
+`id bigint identity PK` · `assignment_id FK` · `previous_status` · `new_status` ·
+`changed_by FK NULL` (NULL = system, e.g. expiry) · `actor_role` · `reason` · `created_at`.
+UPDATE/DELETE blocked by the shared append-only trigger.
+
+### ambulance_location_history (implemented, Stage 7)
+`id bigint identity PK` · `ambulance_id FK` · `assignment_id FK` · `location geography(Point)` ·
+`accuracy_m` · `speed_mps` · `heading` · `recorded_at` · `server_received_at` ·
+`INDEX (assignment_id, recorded_at)` · `INDEX (server_received_at)` (retention purge). Thinned on write (25 m / 30 s); rows older than
+`LOCATION_HISTORY_RETENTION_DAYS` are deleted by `python -m app.cli purge-locations`
+(retention, the only delete allowed).
+
+### emergency_requests: Stage 7 addition
+`ambulance_requested_at timestamptz NULL`: the patient asked for an ambulance (never a dispatch).
 
 ### audit_logs (Stage 5, append-only)
 `id bigint PK` · `actor_user_id FK NULL` · `actor_role` · `action` · `entity_type` · `entity_id` ·
@@ -298,6 +329,7 @@ COMMIT;
 | `0003` | `20261217_0003_hospitals_and_resources.py` | 13 enum types; `hospitals` (GIST), FK `users.hospital_id → hospitals`, `hospital_verification_reviews`, `departments`, `specialists`, `healthcare_resources` (generated column + CHECKs), `healthcare_resource_history`, `resource_verification_reviews`; append-only trigger. Refuses to run if a user references a missing hospital (no data deleted). Tested up → down → up; `alembic check` clean. |
 | `0004` | `20261217_0004_patient_portal_and_emergency_requests.py` | Patient address/medical-notes columns; enums `emergency_request_type`, `emergency_priority`, `emergency_request_status`; `emergency_requests` (GIST, idempotency unique key, CHECKs) and append-only `emergency_request_history`. Tested up → down → up; `alembic check` clean. |
 | `0005` | `20261218_0005_hospital_matching_runs.py` | `hospital_matching_runs` (two indexes) and its append-only trigger. Tested up → down → up; `alembic check` clean. |
+| `0006` | `20261218_0006_ambulance_coordination.py` | Enums `operator_status`, `ambulance_type`, `ambulance_capability`, `ambulance_status`, `ambulance_assignment_status`; tables `ambulance_operators`, `ambulances` (GIST), `ambulance_assignments` (partial unique indexes), append-only `ambulance_assignment_history`, `ambulance_location_history`; `emergency_requests.ambulance_requested_at`. Tested up → down → up; `alembic check` clean. |
 
 Session state (refresh-token families, one-time tokens, rate-limit counters) lives in
 Redis, not PostgreSQL. See `docs/architecture.md` §8.4.

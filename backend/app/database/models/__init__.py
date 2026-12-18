@@ -6,6 +6,21 @@ new tables. Each stage adds its models here.
 """
 
 from app.database.base import Base
+from app.database.models.ambulance import (
+    ACTIVE_ASSIGNMENT_STATUSES,
+    CLOSED_ASSIGNMENT_STATUSES,
+    TRACKING_STATUSES,
+    Ambulance,
+    AmbulanceAssignment,
+    AmbulanceAssignmentHistory,
+    AmbulanceCapability,
+    AmbulanceLocationHistory,
+    AmbulanceOperator,
+    AmbulanceStatus,
+    AmbulanceType,
+    AssignmentStatus,
+    OperatorStatus,
+)
 from app.database.models.emergency import (
     ACTIVE_STATUSES,
     EmergencyPriority,
@@ -43,7 +58,20 @@ from app.database.models.resource import (
 from app.database.models.user import User
 
 __all__ = [
+    "ACTIVE_ASSIGNMENT_STATUSES",
     "ACTIVE_STATUSES",
+    "Ambulance",
+    "AmbulanceAssignment",
+    "AmbulanceAssignmentHistory",
+    "AmbulanceCapability",
+    "AmbulanceLocationHistory",
+    "AmbulanceOperator",
+    "AmbulanceStatus",
+    "AmbulanceType",
+    "AssignmentStatus",
+    "CLOSED_ASSIGNMENT_STATUSES",
+    "OperatorStatus",
+    "TRACKING_STATUSES",
     "Base",
     "EmergencyPriority",
     "EmergencyRequest",

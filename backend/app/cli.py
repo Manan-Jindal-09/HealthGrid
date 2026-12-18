@@ -5,7 +5,11 @@ are the controlled onboarding path until the later stages add in-app workflows.
 Run from the ``backend`` directory with the virtual environment's Python:
 
     python -m app.cli create-verification-staff --email staff@hg.example --full-name "A. Rao"
-    python -m app.cli invite-operator --email driver1@healthgrid.example
+    python -m app.cli invite-operator --email driver1@healthgrid.example --hospital REG-123
+    python -m app.cli affiliate-operator --email driver1@healthgrid.example --hospital REG-123
+    python -m app.cli suspend-operator --email driver1@healthgrid.example --reason "..."
+    python -m app.cli reinstate-operator --email driver1@healthgrid.example
+    python -m app.cli purge-locations [--older-than-days 30]
     python -m app.cli set-active --email someone@example.com --inactive
 
 Passwords are prompted for (not echoed), or read from standard input with
@@ -17,11 +21,15 @@ import getpass
 import sys
 
 from pydantic import TypeAdapter, ValidationError
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.exceptions import AppError
 from app.core.fields import Email
+from app.core.permissions import UserRole
 from app.database.connection import SessionLocal
+from app.database.models import AmbulanceOperator, Hospital, User
 from app.modules.auth import service
 from app.modules.auth.schemas import validate_password_strength
 
@@ -58,15 +66,86 @@ def create_verification_staff(args: argparse.Namespace) -> None:
     print(f"Created verification staff account {user.email} (id {user.id}).")
 
 
+def _hospital_by_registration(db: Session, registration_number: str) -> Hospital:
+    hospital = db.scalar(
+        select(Hospital).where(Hospital.registration_number == registration_number.strip())
+    )
+    if hospital is None:
+        raise SystemExit(f"Error: no hospital with registration number {registration_number!r}.")
+    return hospital
+
+
+def _operator_by_email(db: Session, email: str) -> AmbulanceOperator:
+    from app.modules.ambulances.fleet import operator_profile
+
+    user = db.scalar(select(User).where(User.email == email))
+    if user is None or user.role is not UserRole.AMBULANCE_OPERATOR:
+        raise SystemExit(f"Error: {email} is not an ambulance operator account.")
+    return operator_profile(db, user, for_update=True)
+
+
 def invite_operator(args: argparse.Namespace) -> None:
     email = _validated_email(args.email)
     with SessionLocal() as db:
-        issued = service.create_operator_invitation(db, email=email, invited_by="cli")
+        hospital = _hospital_by_registration(db, args.hospital) if args.hospital else None
+        issued = service.create_operator_invitation(
+            db, email=email, invited_by="cli", hospital_id=hospital.id if hospital else None
+        )
+    if hospital is not None:
+        print(f"The operator will join the ambulance fleet of {hospital.name}.")
     url = f"{get_settings().frontend_url}/register/operator#invite={issued.token}"
     hours = issued.expires_in_seconds // 3600
     print(f"Invitation for {email} (single use, valid for {hours} hours).")
     print("Send this link to the operator through a trusted channel:")
     print(url)
+
+
+def affiliate_operator(args: argparse.Namespace) -> None:
+    email = _validated_email(args.email)
+    with SessionLocal() as db:
+        operator = _operator_by_email(db, email)
+        if operator.status.value in ("assigned", "on_trip"):
+            raise SystemExit("Error: the operator is on an active assignment.")
+        hospital = _hospital_by_registration(db, args.hospital)
+        if operator.hospital_id != hospital.id:
+            from app.database.models import Ambulance
+
+            crewed = db.scalar(
+                select(Ambulance).where(Ambulance.current_operator_id == operator.id)
+            )
+            if crewed is not None:
+                crewed.current_operator_id = None
+            operator.hospital_id = hospital.id
+        db.commit()
+    print(f"{email} now belongs to the ambulance fleet of {hospital.name}.")
+
+
+def suspend_operator(args: argparse.Namespace) -> None:
+    from app.modules.ambulances import fleet
+
+    email = _validated_email(args.email)
+    with SessionLocal() as db:
+        fleet.suspend(db, _operator_by_email(db, email), args.reason)
+        db.commit()
+    print(f"{email} is suspended from ambulance assignments.")
+
+
+def reinstate_operator(args: argparse.Namespace) -> None:
+    from app.modules.ambulances import fleet
+
+    email = _validated_email(args.email)
+    with SessionLocal() as db:
+        fleet.reinstate(_operator_by_email(db, email))
+        db.commit()
+    print(f"{email} is reinstated (off duty until they go on duty).")
+
+
+def purge_locations(args: argparse.Namespace) -> None:
+    from app.modules.ambulances.tracking import purge_location_history
+
+    with SessionLocal() as db:
+        removed = purge_location_history(db, older_than_days=args.older_than_days)
+    print(f"Deleted {removed} stored ambulance location points.")
 
 
 def set_active(args: argparse.Namespace) -> None:
@@ -95,7 +174,30 @@ def build_parser() -> argparse.ArgumentParser:
         "invite-operator", help="Create a single-use operator invitation link."
     )
     invite.add_argument("--email", required=True)
+    invite.add_argument("--hospital", help="Registration number of the operator's hospital.")
     invite.set_defaults(handler=invite_operator)
+
+    affiliate = commands.add_parser(
+        "affiliate-operator", help="Attach an operator to a hospital's ambulance fleet."
+    )
+    affiliate.add_argument("--email", required=True)
+    affiliate.add_argument("--hospital", required=True, help="Hospital registration number.")
+    affiliate.set_defaults(handler=affiliate_operator)
+
+    suspend = commands.add_parser("suspend-operator", help="Suspend an operator.")
+    suspend.add_argument("--email", required=True)
+    suspend.add_argument("--reason", required=True)
+    suspend.set_defaults(handler=suspend_operator)
+
+    reinstate = commands.add_parser("reinstate-operator", help="Lift an operator's suspension.")
+    reinstate.add_argument("--email", required=True)
+    reinstate.set_defaults(handler=reinstate_operator)
+
+    purge = commands.add_parser(
+        "purge-locations", help="Delete stored ambulance GPS points past the retention period."
+    )
+    purge.add_argument("--older-than-days", type=int, default=None)
+    purge.set_defaults(handler=purge_locations)
 
     active = commands.add_parser("set-active", help="Activate or deactivate an account.")
     active.add_argument("--email", required=True)

@@ -1,5 +1,7 @@
 import { screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import * as ambulanceService from '../../services/ambulance.service'
+import { makeOperatorProfile } from '../../test/fixtures7'
 import * as authService from '../../services/auth.service'
 import * as hospitalsService from '../../services/hospitals.service'
 import * as resourcesService from '../../services/resources.service'
@@ -12,6 +14,12 @@ vi.mock('../../services/auth.service')
 vi.mock('../../services/hospitals.service')
 vi.mock('../../services/resources.service')
 vi.mock('../../services/verification.service')
+vi.mock('../../services/ambulance.service')
+
+function operatorData() {
+  vi.mocked(ambulanceService.getOperatorProfile).mockResolvedValue(makeOperatorProfile())
+  vi.mocked(ambulanceService.listOperatorAssignments).mockResolvedValue([])
+}
 
 function signedInAs(role: UserRole) {
   const user = makeUser(role)
@@ -42,13 +50,14 @@ describe('route guards', () => {
     expect(screen.getByText('Checking your session…')).toBeInTheDocument()
   })
 
-  it.each<[UserRole, string, string]>([
-    ['ambulance_operator', '/operator/dashboard', 'Ambulance Operator'],
-  ])('%s can open %s', async (role, path, heading) => {
-    const user = signedInAs(role)
-    renderApp(path)
-    expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeInTheDocument()
-    expect(screen.getByText(new RegExp(`signed in as ${user.full_name}`, 'i'))).toBeInTheDocument()
+  it('ambulance_operator can open the operator view', async () => {
+    const user = signedInAs('ambulance_operator')
+    operatorData()
+    const { router } = renderApp('/operator')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Hello, Ravi Driver' })).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/operator/dashboard')
+    expect(screen.getByRole('navigation', { name: 'Operator View' })).toBeInTheDocument()
+    expect(screen.getAllByText(user.full_name).length).toBeGreaterThan(0)
   })
 
   it('patient can open the Patient Portal', async () => {
@@ -100,10 +109,9 @@ describe('route guards', () => {
 
   it('redirects a signed-in user away from the login page to their portal', async () => {
     signedInAs('ambulance_operator')
+    operatorData()
     const { router } = renderApp('/login')
-    expect(
-      await screen.findByRole('heading', { level: 1, name: 'Ambulance Operator' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Hello, Ravi Driver' })).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/operator/dashboard')
   })
 

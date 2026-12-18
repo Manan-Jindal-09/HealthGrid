@@ -9,7 +9,8 @@ VERIFICATION = "verification"
 
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 PATTERN = re.compile(
-    rf"^(user|hospital|request|public:hospital):({_UUID})$|^(public:resources|verification)$"
+    rf"^(user|hospital|request|assignment|public:hospital):({_UUID})$"
+    r"|^(public:resources|verification)$"
 )
 
 
@@ -29,6 +30,11 @@ def public_hospital(hospital_id: uuid.UUID) -> str:
 
 def request(request_id: uuid.UUID) -> str:
     return f"request:{request_id}"
+
+
+def assignment(assignment_id: uuid.UUID) -> str:
+    """One ambulance trip: its patient, its hospital's admins and its operator."""
+    return f"assignment:{assignment_id}"
 
 
 def parse(channel: str) -> tuple[str, uuid.UUID | None] | None:

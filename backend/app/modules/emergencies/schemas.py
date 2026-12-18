@@ -149,6 +149,14 @@ class EmergencyRequestSummary(BaseModel):
     is_active: bool
 
 
+class AmbulanceInfo(BaseModel):
+    """Stage 7: ambulance state of this request (the trip itself has its own endpoint)."""
+
+    requested_at: datetime | None
+    assignment_id: uuid.UUID | None
+    assignment_status: str | None
+
+
 class EmergencyRequestDetail(EmergencyRequestSummary):
     """The patient's own view, including their exact location."""
 
@@ -168,6 +176,7 @@ class EmergencyRequestDetail(EmergencyRequestSummary):
     closed_at: datetime | None
     cancelled_at: datetime | None
     allowed_actions: list[PatientAction]
+    ambulance: AmbulanceInfo
     history: list[StatusHistoryEntry]
 
 
@@ -214,4 +223,5 @@ class HospitalRequestDetail(HospitalRequestSummary):
     responded_at: datetime | None
     closed_at: datetime | None
     allowed_actions: list[HospitalAction]
+    ambulance: AmbulanceInfo
     history: list[StatusHistoryEntry]

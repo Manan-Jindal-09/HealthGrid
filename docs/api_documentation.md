@@ -425,12 +425,69 @@ request) · 422 validation / unknown resource type · 429 rate limited. The pati
 the existing `POST /api/emergency-requests/{id}/select-hospital`; nothing is assigned or
 accepted automatically.
 
+### Stage 7: ambulance coordination and GPS tracking
+
+Design, lifecycle and privacy rules: [`docs/ambulance-coordination.md`](ambulance-coordination.md).
+
+**Hospital fleet and dispatch** (`hospital_admin`, own hospital only; other hospitals' ids → 404)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET / POST | `/api/hospitals/me/ambulances` | List / register ambulances (number and registration unique → 409) |
+| GET / PATCH | `/api/hospitals/me/ambulances/{id}` | Details / edit (type, capacity, equipment, station); 409 `ambulance_busy` during a trip |
+| POST | `/api/hospitals/me/ambulances/{id}/crew` | `{"operator_id": uuid \| null}`; own fleet only; suspended → 409 |
+| POST | `/api/hospitals/me/ambulances/{id}/service-status` | `{"out_of_service": bool}` |
+| POST | `/api/hospitals/me/ambulances/{id}/deactivate` · `/reactivate` | Retire / restore |
+| GET | `/api/hospitals/me/ambulance-operators` | Operators of the fleet |
+| POST | `/api/hospitals/me/ambulance-operators/{id}/suspend` · `/reinstate` | Suspend needs `{"reason"}` (5–300); refused on an active trip |
+| GET | `/api/hospitals/me/requests/{id}/eligible-ambulances?capability=oxygen&ambulance_type=als` | Whole fleet with `eligible`, `reasons[]`, `distance_km`, `location_source` |
+| POST | `/api/hospitals/me/requests/{id}/ambulance-assignments` | Dispatch: `{"ambulance_id", "required_capabilities": [], "note"}`; request must be accepted (409 `request_not_dispatchable`); 409 `assignment_conflict` on a concurrent dispatch |
+| GET | `/api/hospitals/me/ambulance-assignments?active=true` | Trips of the hospital |
+
+**Operator** (`ambulance_operator`, own profile and own trips only)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET / PATCH | `/api/operators/me` | Profile; only `phone` and `license_number` are editable |
+| POST | `/api/operators/me/duty` | `{"on_duty": bool}`; 409 when suspended, on a trip or without a fleet |
+| GET | `/api/operators/me/assignments` | Active first, then the last 30 |
+
+**Patient** (`patient`, own requests only)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/emergency-requests/{id}/ambulance` | `ambulance_requested_at`, `can_request`, current trip summary |
+| POST | `/api/emergency-requests/{id}/ambulance` | Ask the hospital for an ambulance (idempotent; never dispatches) |
+
+**Trip participants** (assigned operator, dispatching hospital, requesting patient; anyone else → 404)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/ambulance-assignments/{id}` | Trip view filtered per viewer, with `allowed_actions` and history |
+| POST | `/api/ambulance-assignments/{id}/{action}` | `accept`, `reject`*, `start`, `arrive_pickup`, `onboard`, `depart`, `arrive_hospital`, `complete`, `cancel`* (*`{"reason"}` required); wrong role 403, invalid transition 409 |
+| POST | `/api/ambulance-assignments/{id}/location` | Assigned operator only; see below |
+| GET | `/api/ambulance-assignments/{id}/route` | Legs, geometry, ETA (OSRM) or straight-line fallback with `eta_* = null`; `traffic_aware: false` |
+| GET | `/api/ambulance-assignments/{id}/trail` | Thinned location history (empty for patients) |
+
+Location update:
+
+```json
+POST /api/ambulance-assignments/{id}/location
+{ "latitude": 18.5204, "longitude": 73.8567, "accuracy_meters": 9, "heading": null,
+  "speed_mps": null, "recorded_at": "2026-12-18T07:01:05Z" }
+→ 200 { "accepted": true, "reason": null, "server_received_at": "…", "next_interval_seconds": 5 }
+```
+
+`accepted: false` with `reason` `stale`, `inaccurate` or `out_of_order` means the fix was not
+used. Errors: 409 `tracking_not_allowed` (not in a tracking state), 409 `gps_clock_skew`,
+422 (ranges), 429 (more than `GPS_UPDATES_PER_MINUTE`).
+
+WebSocket: channel `assignment:{id}` (participants only); events `ambulance.*` (see
+`docs/realtime.md` catalogue and `docs/ambulance-coordination.md` §8).
+
 ## Planned endpoints
 
 | Module (stage) | Endpoints | Roles |
 |---|---|---|
-| Ambulances (7) | `POST /api/ambulances` · `GET /api/ambulances/me` · `PATCH /api/ambulances/me/status` · `POST /api/ambulances/me/location` | operator (own) |
-| Assignments (7) | `POST /api/emergencies/{id}/ambulance-request` · `GET /api/assignments/{id}` · `POST /api/assignments/{id}/accept` · `POST /api/assignments/{id}/decline` · `PATCH /api/assignments/{id}/status` · `POST /api/assignments/{id}/destination-change/propose` · `POST /api/assignments/{id}/destination-change/confirm` | per action |
-| Routing (7) | `GET /api/routing/route?from=lat,lng&to=lat,lng` | authenticated |
+| Destination change (7, not built) | Alternative-destination workflow (operator + receiving hospital confirmation) | per action |
 | Audit (5) | `GET /api/audit?entity_type&entity_id` | hospital_admin (own), verification_staff |
-| Real-time additions (7) | channels `ambulance:{id}`, assignment channels; events `ambulance.location`, `assignment.status_changed` on the Stage 5 WebSocket | channel ACL server-side |

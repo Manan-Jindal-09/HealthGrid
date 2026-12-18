@@ -106,6 +106,7 @@ export function makeRequestDetail(overrides: Partial<EmergencyRequestDetail> = {
     closed_at: null,
     cancelled_at: null,
     allowed_actions: ['cancel'],
+    ambulance: { requested_at: null, assignment_id: null, assignment_status: null },
     history: [
       { id: 1, previous_status: null, new_status: 'submitted', actor_role: 'patient', actor_label: 'You', change_reason: 'Request submitted by the patient.', created_at: '2026-12-17T08:00:00Z' },
       { id: 2, previous_status: 'submitted', new_status: 'pending_hospital_review', actor_role: 'patient', actor_label: 'You', change_reason: 'Sent to Sunrise Hospital.', created_at: '2026-12-17T08:00:00Z' },
@@ -141,6 +142,7 @@ export function makeHospitalRequest(overrides: Partial<HospitalRequestDetail> = 
     responded_at: null,
     closed_at: null,
     allowed_actions: ['accept', 'decline'],
+    ambulance: { requested_at: null, assignment_id: null, assignment_status: null },
     history: [],
     ...overrides,
   }

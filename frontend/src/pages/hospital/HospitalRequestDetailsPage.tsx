@@ -1,6 +1,7 @@
 import { ArrowLeft, CircleCheck, CircleX, Flag, RefreshCw } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
+import { DispatchPanel } from '../../components/ambulance/DispatchPanel'
 import { ReasonDialog } from '../../components/hospital/ReasonDialog'
 import { PriorityBadge, RequestStatusBadge } from '../../components/patient/RequestBadges'
 import { RequestTimeline } from '../../components/patient/RequestTimeline'
@@ -13,7 +14,7 @@ import { useAsyncData } from '../../hooks/useAsyncData'
 import { usePolling } from '../../hooks/usePolling'
 import { useIsLive, useLiveReload } from '../../hooks/useRealtime'
 import { eventRequestId } from '../../services/realtime/realtime.events'
-import { EMERGENCY_EVENTS } from '../../services/realtime/realtime.types'
+import { ASSIGNMENT_EVENTS, EMERGENCY_EVENTS } from '../../services/realtime/realtime.types'
 import { toApiError } from '../../services/api'
 import {
   acceptRequest,
@@ -76,7 +77,7 @@ export default function HospitalRequestDetailsPage() {
   const [action, setAction] = useState<Action | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   useLiveReload(reload, {
-    types: EMERGENCY_EVENTS,
+    types: [...EMERGENCY_EVENTS, ...ASSIGNMENT_EVENTS, 'ambulance.requested'],
     match: (event) => eventRequestId(event) === requestId,
   })
   const live = useIsLive()
@@ -149,6 +150,10 @@ export default function HospitalRequestDetailsPage() {
       )}
       {data.expires_at && (
         <Alert tone="warning">Expires if not answered by {formatDateTime(data.expires_at)}.</Alert>
+      )}
+
+      {(data.status === 'accepted' || data.ambulance.requested_at || data.ambulance.assignment_id) && (
+        <DispatchPanel request={data} onChange={reload} />
       )}
 
       <div className="grid gap-5 lg:grid-cols-2">

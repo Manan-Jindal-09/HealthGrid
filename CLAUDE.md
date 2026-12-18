@@ -141,6 +141,27 @@ Read these before any change:
   or medical text.
 - Synthetic demo data: `database/seed_data.py` (refuses staging/production, never at startup).
 
+## Ambulance rules (Stage 7)
+
+- Assignment status changes only through `modules/ambulances/assignments.py` (`TRANSITIONS`,
+  row locks on assignment, ambulance and operator, history row). Ambulance and operator
+  statuses follow the assignment; never set them elsewhere (except out of service / duty).
+- Never dispatch automatically. Dispatch = hospital admin of the destination hospital, accepted
+  request, explicit `POST …/ambulance-assignments`. A patient may only *ask*
+  (`ambulance_requested_at`). Operators never pick their own ambulance or assignment.
+- Trip endpoints answer 404 to anyone who is not the trip's operator, hospital or patient
+  (`assignments._find`). Patients get a rounded ambulance position, no trail, no crew phone;
+  operators get the patient contact needed for pickup, never medical text.
+- GPS: only the assigned operator, only in `TRACKING_STATUSES`, only after the operator starts
+  sharing in the UI (`useLocationSharing`). Validate, order by the stored fix (row lock),
+  thin history, never log coordinates. Location events go only to `assignment:{id}`.
+- Never invent an ETA: OSRM or straight-line with `eta_* = null`; `traffic_aware` stays false.
+  Never show a fix older than `GPS_STALE_AFTER_SECONDS` as live.
+- Build geography points from the `latitude`/`longitude` column properties with `point()`;
+  copying a loaded WKB element needs Shapely, which is not installed.
+- Account administration for operators stays in `app/cli.py` (`invite-operator --hospital`,
+  `affiliate-operator`, `suspend-operator`, `reinstate-operator`, `purge-locations`).
+
 ## Frontend conventions (`frontend/`)
 
 - React 19 + TypeScript (strict) + Vite + Tailwind v4 + React Router + Axios.
@@ -157,7 +178,8 @@ Read these before any change:
 - Tests render the real routes with `renderApp()` from `src/test/utils.tsx` and mock
   `services/auth.service`.
 - Pages: `src/pages/patient/`, `src/pages/hospital/` (inside `HospitalLayout`),
-  `src/pages/verification/`, operator view in `src/ambulance/OperatorView/`. Shared UI in
+  `src/pages/verification/`, operator view in `src/ambulance/OperatorView/` (inside `OperatorLayout`); shared trip UI in
+  `src/components/ambulance/` (`TripPanel`, `TripMap`, `TripActions`). Shared UI in
   `src/components/` (`ui/` primitives such as `Modal`, `ConfirmDialog`, `Badge`,
   `DataStates`, `Pagination`; `hospital/` for portal components). Portal pages are lazy
   routes (`lazyPage` in `routes.tsx`).

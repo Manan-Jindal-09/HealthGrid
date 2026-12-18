@@ -10,6 +10,10 @@ Each new module adds exactly one ``include_router`` line here.
 
 from fastapi import APIRouter
 
+from app.modules.ambulances.router import fleet_router as ambulance_fleet_router
+from app.modules.ambulances.router import operator_router as ambulance_operator_router
+from app.modules.ambulances.router import patient_router as ambulance_patient_router
+from app.modules.ambulances.router import trip_router as ambulance_trip_router
 from app.modules.auth.router import router as auth_router
 from app.modules.departments.router import router as departments_router
 from app.modules.emergencies.router import hospital_router as hospital_requests_router
@@ -33,6 +37,7 @@ api_router.include_router(patients_router)
 # matched before the public "/hospitals/{hospital_id}/..." routes.
 api_router.include_router(departments_router)
 api_router.include_router(hospital_requests_router)
+api_router.include_router(ambulance_fleet_router)
 api_router.include_router(specialists_router)
 api_router.include_router(resources_router)
 api_router.include_router(hospitals_router)
@@ -40,3 +45,6 @@ api_router.include_router(verification_router)
 api_router.include_router(emergencies_router)
 api_router.include_router(realtime_router)
 api_router.include_router(matching_router)
+api_router.include_router(ambulance_operator_router)
+api_router.include_router(ambulance_patient_router)
+api_router.include_router(ambulance_trip_router)

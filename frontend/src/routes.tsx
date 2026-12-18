@@ -1,12 +1,12 @@
 import type { ComponentType } from 'react'
 import { Navigate, type RouteObject } from 'react-router'
-import OperatorViewPage from './ambulance/OperatorView/OperatorViewPage'
 import { GuestOnlyRoute } from './components/auth/GuestOnlyRoute'
 import { ProtectedRoute } from './components/auth/ProtectedRoute'
 import { RoleGuard } from './components/auth/RoleGuard'
 import { FullPageLoader } from './components/ui/FullPageLoader'
 import AppLayout from './layouts/AppLayout'
 import HospitalLayout from './layouts/HospitalLayout'
+import OperatorLayout from './layouts/OperatorLayout'
 import PatientLayout from './layouts/PatientLayout'
 import AuthLayout from './layouts/AuthLayout'
 import AccountPage from './pages/account/AccountPage'
@@ -79,6 +79,10 @@ export const routes: RouteObject[] = [
                     lazy: lazyPage(() => import('./pages/patient/MatchingPage')),
                   },
                   {
+                    path: 'ambulance/:assignmentId',
+                    lazy: lazyPage(() => import('./pages/patient/AmbulanceTrackingPage')),
+                  },
+                  {
                     path: 'requests/:requestId',
                     lazy: lazyPage(() => import('./pages/patient/RequestDetailsPage')),
                   },
@@ -105,6 +109,15 @@ export const routes: RouteObject[] = [
                   {
                     path: 'requests/:requestId',
                     lazy: lazyPage(() => import('./pages/hospital/HospitalRequestDetailsPage')),
+                  },
+                  { path: 'ambulances', lazy: lazyPage(() => import('./pages/hospital/AmbulanceFleetPage')) },
+                  {
+                    path: 'ambulances/assignments',
+                    lazy: lazyPage(() => import('./pages/hospital/AmbulanceTripsPage')),
+                  },
+                  {
+                    path: 'ambulances/assignments/:assignmentId',
+                    lazy: lazyPage(() => import('./pages/hospital/AmbulanceTripPage')),
                   },
                   { path: 'departments', lazy: lazyPage(() => import('./pages/hospital/DepartmentsPage')) },
                   { path: 'specialists', lazy: lazyPage(() => import('./pages/hospital/SpecialistsPage')) },
@@ -140,8 +153,28 @@ export const routes: RouteObject[] = [
             path: 'operator',
             element: <RoleGuard allow={['ambulance_operator']} />,
             children: [
-              { index: true, element: <Navigate to="dashboard" replace /> },
-              { path: 'dashboard', element: <OperatorViewPage /> },
+              {
+                element: <OperatorLayout />,
+                children: [
+                  { index: true, element: <Navigate to="dashboard" replace /> },
+                  {
+                    path: 'dashboard',
+                    lazy: lazyPage(() => import('./ambulance/OperatorView/OperatorDashboardPage')),
+                  },
+                  {
+                    path: 'assignments',
+                    lazy: lazyPage(() => import('./ambulance/OperatorView/OperatorAssignmentsPage')),
+                  },
+                  {
+                    path: 'assignments/:assignmentId',
+                    lazy: lazyPage(() => import('./ambulance/OperatorView/OperatorAssignmentPage')),
+                  },
+                  {
+                    path: 'profile',
+                    lazy: lazyPage(() => import('./ambulance/OperatorView/OperatorProfilePage')),
+                  },
+                ],
+              },
             ],
           },
           { path: 'account', element: <AccountPage /> },

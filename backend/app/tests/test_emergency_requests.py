@@ -17,9 +17,7 @@ from app.database.models import (
     EmergencyRequestHistory,
     HospitalVerificationStatus,
 )
-from app.main import app
 from app.tests.helpers import (
-    CSRF_HEADERS,
     HospitalAdminSession,
     LoggedIn,
     create_emergency,
@@ -29,6 +27,7 @@ from app.tests.helpers import (
     login,
     patient_session,
     staff_session,
+    thread_client,
 )
 
 pytestmark = pytest.mark.integration
@@ -158,7 +157,7 @@ def test_parallel_retries_with_one_key_create_one_request(
     barrier = threading.Barrier(4)
 
     def submit() -> None:
-        with TestClient(app, headers=CSRF_HEADERS) as client:
+        with thread_client() as client:
             barrier.wait()
             response = client.post(
                 "/api/emergency-requests", json=emergency_payload(), headers=headers
@@ -412,7 +411,7 @@ def test_simultaneous_cancel_and_decline_only_one_wins(
     barrier = threading.Barrier(2)
 
     def act(name: str, who: LoggedIn, path: str, body: dict) -> None:
-        with TestClient(app, headers=CSRF_HEADERS) as client:
+        with thread_client() as client:
             barrier.wait()
             results[name] = client.post(path, json=body, headers=who.headers).status_code
 

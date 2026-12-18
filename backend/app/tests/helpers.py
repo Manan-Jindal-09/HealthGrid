@@ -1,6 +1,8 @@
 """Test helpers shared by several test modules (fixtures live in conftest.py)."""
 
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -20,6 +22,25 @@ from app.database.models import (
 )
 
 CSRF_HEADERS = {"X-Requested-With": "XMLHttpRequest"}
+
+
+@contextmanager
+def thread_client() -> Iterator[TestClient]:
+    """A client for a worker thread in concurrency tests.
+
+    It does not run the application lifespan. The test's main ``api`` client already
+    started it, and a second shutdown would close the process-wide Redis pool while
+    other threads still use it (a test-only race; production has one lifespan).
+    """
+    from app.main import app
+
+    client = TestClient(app, headers=CSRF_HEADERS)
+    try:
+        yield client
+    finally:
+        client.close()
+
+
 DEFAULT_PASSWORD = "Correct-Horse-42-Battery"
 
 

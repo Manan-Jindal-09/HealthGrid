@@ -1,6 +1,7 @@
 import { ArrowLeft, RefreshCw, Send, Sparkles, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router'
+import { PatientAmbulanceCard } from '../../components/ambulance/PatientAmbulanceCard'
 import { ReasonDialog } from '../../components/hospital/ReasonDialog'
 import { EmergencyNotice } from '../../components/patient/EmergencyNotice'
 import { PriorityBadge, RequestStatusBadge } from '../../components/patient/RequestBadges'
@@ -15,7 +16,7 @@ import { useAsyncData } from '../../hooks/useAsyncData'
 import { usePolling } from '../../hooks/usePolling'
 import { useIsLive, useLiveReload } from '../../hooks/useRealtime'
 import { eventRequestId } from '../../services/realtime/realtime.events'
-import { EMERGENCY_EVENTS, channels } from '../../services/realtime/realtime.types'
+import { ASSIGNMENT_EVENTS, EMERGENCY_EVENTS, channels } from '../../services/realtime/realtime.types'
 import { toApiError } from '../../services/api'
 import { searchHospitals } from '../../services/discovery.service'
 import { cancelMyRequest, getMyRequest, selectHospitalForRequest } from '../../services/emergency.service'
@@ -155,7 +156,7 @@ export default function RequestDetailsPage() {
   const [choosing, setChoosing] = useState(false)
   // Live: status changes arrive over the WebSocket; the page then re-reads the request.
   useLiveReload(reload, {
-    types: EMERGENCY_EVENTS,
+    types: [...EMERGENCY_EVENTS, ...ASSIGNMENT_EVENTS, 'ambulance.requested'],
     channel: requestId ? channels.request(requestId) : null,
     match: (event) => eventRequestId(event) === requestId,
   })
@@ -224,6 +225,7 @@ export default function RequestDetailsPage() {
       <StatusExplanation request={data} />
       {data.is_active && <EmergencyNotice compact />}
       {error && <Alert tone="warning">Could not refresh: {error.message}</Alert>}
+      <PatientAmbulanceCard request={data} onChange={reload} />
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Card className="p-5">

@@ -143,6 +143,8 @@ class EmergencyRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Stage 7: the patient asked for ambulance assistance (dispatch is the hospital's decision).
+    ambulance_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     latitude: Mapped[float] = column_property(func.ST_Y(func.geometry(patient_location)))
     longitude: Mapped[float] = column_property(func.ST_X(func.geometry(patient_location)))

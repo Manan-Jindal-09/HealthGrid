@@ -442,5 +442,161 @@ CREATE TRIGGER trg_hospital_matching_runs_append_only BEFORE UPDATE OR DELETE ON
 
 UPDATE alembic_version SET version_num='0005' WHERE alembic_version.version_num = '0004';
 
+-- Running upgrade 0005 -> 0006
+
+CREATE TYPE operator_status AS ENUM ('available', 'assigned', 'on_trip', 'offline', 'suspended');
+
+CREATE TYPE ambulance_type AS ENUM ('bls', 'als', 'patient_transport', 'other');
+
+CREATE TYPE ambulance_status AS ENUM ('available', 'assigned', 'en_route_to_pickup', 'at_pickup', 'transporting', 'at_hospital', 'out_of_service');
+
+CREATE TYPE ambulance_capability AS ENUM ('basic_first_aid', 'oxygen', 'stretcher', 'cardiac_monitor', 'defibrillator', 'advanced_life_support', 'wheelchair_access');
+
+CREATE TYPE ambulance_assignment_status AS ENUM ('pending_operator_acceptance', 'accepted', 'rejected', 'en_route_to_pickup', 'arrived_at_pickup', 'patient_onboard', 'en_route_to_hospital', 'arrived_at_hospital', 'completed', 'cancelled');
+
+CREATE TABLE ambulance_operators (
+    user_id UUID NOT NULL, 
+    hospital_id UUID, 
+    license_number VARCHAR(40), 
+    status operator_status DEFAULT 'offline' NOT NULL, 
+    suspended_reason TEXT, 
+    id UUID DEFAULT gen_random_uuid() NOT NULL, 
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    CONSTRAINT pk_ambulance_operators PRIMARY KEY (id), 
+    CONSTRAINT ck_ambulance_operators_suspension_has_reason CHECK (status <> 'suspended' OR suspended_reason IS NOT NULL), 
+    CONSTRAINT fk_ambulance_operators_hospital_id_hospitals FOREIGN KEY(hospital_id) REFERENCES hospitals (id), 
+    CONSTRAINT fk_ambulance_operators_user_id_users FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE, 
+    CONSTRAINT uq_ambulance_operators_user_id UNIQUE (user_id)
+);
+
+CREATE INDEX ix_ambulance_operators_hospital_id ON ambulance_operators (hospital_id);
+
+CREATE TABLE ambulances (
+    hospital_id UUID NOT NULL, 
+    ambulance_number VARCHAR(20) NOT NULL, 
+    vehicle_registration_number VARCHAR(20) NOT NULL, 
+    ambulance_type ambulance_type NOT NULL, 
+    capacity SMALLINT DEFAULT '1' NOT NULL, 
+    capabilities ambulance_capability[] DEFAULT '{}' NOT NULL, 
+    status ambulance_status DEFAULT 'available' NOT NULL, 
+    current_operator_id UUID, 
+    base_location geography(POINT,4326), 
+    current_location geography(POINT,4326), 
+    location_accuracy_m FLOAT, 
+    location_heading FLOAT, 
+    location_speed_mps FLOAT, 
+    location_recorded_at TIMESTAMP WITH TIME ZONE, 
+    last_location_update TIMESTAMP WITH TIME ZONE, 
+    is_simulated BOOLEAN DEFAULT false NOT NULL, 
+    is_active BOOLEAN DEFAULT true NOT NULL, 
+    version INTEGER DEFAULT '1' NOT NULL, 
+    id UUID DEFAULT gen_random_uuid() NOT NULL, 
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    CONSTRAINT pk_ambulances PRIMARY KEY (id), 
+    CONSTRAINT ck_ambulances_capacity_range CHECK (capacity BETWEEN 1 AND 10), 
+    CONSTRAINT ck_ambulances_accuracy_non_negative CHECK (location_accuracy_m IS NULL OR location_accuracy_m >= 0), 
+    CONSTRAINT ck_ambulances_version_positive CHECK (version >= 1), 
+    CONSTRAINT fk_ambulances_current_operator_id_ambulance_operators FOREIGN KEY(current_operator_id) REFERENCES ambulance_operators (id) ON DELETE SET NULL, 
+    CONSTRAINT fk_ambulances_hospital_id_hospitals FOREIGN KEY(hospital_id) REFERENCES hospitals (id), 
+    CONSTRAINT uq_ambulances_ambulance_number UNIQUE (ambulance_number), 
+    CONSTRAINT uq_ambulances_current_operator_id UNIQUE (current_operator_id), 
+    CONSTRAINT uq_ambulances_vehicle_registration_number UNIQUE (vehicle_registration_number)
+);
+
+CREATE INDEX idx_ambulances_current_location ON ambulances USING gist (current_location);
+
+CREATE INDEX ix_ambulances_hospital_status ON ambulances (hospital_id, status);
+
+CREATE TABLE ambulance_assignments (
+    emergency_request_id UUID NOT NULL, 
+    hospital_id UUID NOT NULL, 
+    ambulance_id UUID NOT NULL, 
+    operator_id UUID NOT NULL, 
+    assigned_by UUID NOT NULL, 
+    status ambulance_assignment_status DEFAULT 'pending_operator_acceptance' NOT NULL, 
+    pickup_location geography(POINT,4326) NOT NULL, 
+    destination_location geography(POINT,4326) NOT NULL, 
+    required_capabilities ambulance_capability[] DEFAULT '{}' NOT NULL, 
+    dispatch_note TEXT, 
+    respond_by TIMESTAMP WITH TIME ZONE NOT NULL, 
+    assigned_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    accepted_at TIMESTAMP WITH TIME ZONE, 
+    departed_at TIMESTAMP WITH TIME ZONE, 
+    arrived_at_pickup_at TIMESTAMP WITH TIME ZONE, 
+    pickup_confirmed_at TIMESTAMP WITH TIME ZONE, 
+    arrived_at TIMESTAMP WITH TIME ZONE, 
+    completed_at TIMESTAMP WITH TIME ZONE, 
+    rejected_at TIMESTAMP WITH TIME ZONE, 
+    rejection_reason TEXT, 
+    cancelled_at TIMESTAMP WITH TIME ZONE, 
+    cancellation_reason TEXT, 
+    version INTEGER DEFAULT '1' NOT NULL, 
+    id UUID DEFAULT gen_random_uuid() NOT NULL, 
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    CONSTRAINT pk_ambulance_assignments PRIMARY KEY (id), 
+    CONSTRAINT ck_ambulance_assignments_cancellation_has_reason CHECK (status <> 'cancelled' OR cancellation_reason IS NOT NULL), 
+    CONSTRAINT ck_ambulance_assignments_rejection_has_reason CHECK (status <> 'rejected' OR rejection_reason IS NOT NULL), 
+    CONSTRAINT ck_ambulance_assignments_version_positive CHECK (version >= 1), 
+    CONSTRAINT fk_ambulance_assignments_ambulance_id_ambulances FOREIGN KEY(ambulance_id) REFERENCES ambulances (id), 
+    CONSTRAINT fk_ambulance_assignments_assigned_by_users FOREIGN KEY(assigned_by) REFERENCES users (id), 
+    CONSTRAINT fk_ambulance_assignments_emergency_request_id_emergency_b332 FOREIGN KEY(emergency_request_id) REFERENCES emergency_requests (id), 
+    CONSTRAINT fk_ambulance_assignments_hospital_id_hospitals FOREIGN KEY(hospital_id) REFERENCES hospitals (id), 
+    CONSTRAINT fk_ambulance_assignments_operator_id_ambulance_operators FOREIGN KEY(operator_id) REFERENCES ambulance_operators (id)
+);
+
+CREATE INDEX ix_ambulance_assignments_hospital_status ON ambulance_assignments (hospital_id, status);
+
+CREATE INDEX ix_ambulance_assignments_request ON ambulance_assignments (emergency_request_id, created_at);
+
+CREATE UNIQUE INDEX uq_ambulance_assignments_active_ambulance ON ambulance_assignments (ambulance_id) WHERE status NOT IN ('rejected', 'completed', 'cancelled');
+
+CREATE UNIQUE INDEX uq_ambulance_assignments_active_operator ON ambulance_assignments (operator_id) WHERE status NOT IN ('rejected', 'completed', 'cancelled');
+
+CREATE UNIQUE INDEX uq_ambulance_assignments_active_request ON ambulance_assignments (emergency_request_id) WHERE status NOT IN ('rejected', 'completed', 'cancelled');
+
+CREATE TABLE ambulance_assignment_history (
+    id BIGINT GENERATED ALWAYS AS IDENTITY, 
+    assignment_id UUID NOT NULL, 
+    previous_status ambulance_assignment_status, 
+    new_status ambulance_assignment_status NOT NULL, 
+    changed_by UUID, 
+    actor_role user_role, 
+    reason TEXT, 
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    CONSTRAINT pk_ambulance_assignment_history PRIMARY KEY (id), 
+    CONSTRAINT fk_ambulance_assignment_history_assignment_id_ambulance_fcc8 FOREIGN KEY(assignment_id) REFERENCES ambulance_assignments (id), 
+    CONSTRAINT fk_ambulance_assignment_history_changed_by_users FOREIGN KEY(changed_by) REFERENCES users (id)
+);
+
+CREATE INDEX ix_ambulance_assignment_history_assignment ON ambulance_assignment_history (assignment_id, created_at);
+
+CREATE TABLE ambulance_location_history (
+    id BIGINT GENERATED ALWAYS AS IDENTITY, 
+    ambulance_id UUID NOT NULL, 
+    assignment_id UUID NOT NULL, 
+    location geography(POINT,4326) NOT NULL, 
+    accuracy_m FLOAT, 
+    speed_mps FLOAT, 
+    heading FLOAT, 
+    recorded_at TIMESTAMP WITH TIME ZONE NOT NULL, 
+    server_received_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL, 
+    CONSTRAINT pk_ambulance_location_history PRIMARY KEY (id), 
+    CONSTRAINT fk_ambulance_location_history_ambulance_id_ambulances FOREIGN KEY(ambulance_id) REFERENCES ambulances (id) ON DELETE CASCADE, 
+    CONSTRAINT fk_ambulance_location_history_assignment_id_ambulance_a_db50 FOREIGN KEY(assignment_id) REFERENCES ambulance_assignments (id) ON DELETE CASCADE
+);
+
+CREATE INDEX ix_ambulance_location_history_assignment ON ambulance_location_history (assignment_id, recorded_at);
+
+CREATE INDEX ix_ambulance_location_history_received ON ambulance_location_history (server_received_at);
+
+ALTER TABLE emergency_requests ADD COLUMN ambulance_requested_at TIMESTAMP WITH TIME ZONE;
+
+CREATE TRIGGER trg_ambulance_assignment_history_append_only BEFORE UPDATE OR DELETE ON ambulance_assignment_history FOR EACH ROW EXECUTE FUNCTION reject_audit_modification();
+
+UPDATE alembic_version SET version_num='0006' WHERE alembic_version.version_num = '0005';
+
 COMMIT;
 

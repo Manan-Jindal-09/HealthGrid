@@ -19,6 +19,8 @@ from app.core.exceptions import ServiceUnavailableError
 from app.core.permissions import UserRole
 from app.database.connection import SessionLocal
 from app.database.models import (
+    AmbulanceAssignment,
+    AmbulanceOperator,
     EmergencyRequest,
     EmergencyRequestStatus,
     Hospital,
@@ -138,6 +140,27 @@ def can_subscribe(identity: Identity, channel: str) -> bool:
                 )
                 is not None
             )
+        if kind == "assignment":
+            assignment = db.get(AmbulanceAssignment, target)
+            if assignment is None:
+                return False
+            if identity.role is UserRole.HOSPITAL_ADMIN:
+                return assignment.hospital_id == identity.hospital_id
+            if identity.role is UserRole.AMBULANCE_OPERATOR:
+                operator_user = db.scalar(
+                    select(AmbulanceOperator.user_id).where(
+                        AmbulanceOperator.id == assignment.operator_id
+                    )
+                )
+                return operator_user == identity.user_id
+            if identity.role is UserRole.PATIENT:
+                owner = db.scalar(
+                    select(Patient.user_id)
+                    .join(EmergencyRequest, EmergencyRequest.patient_id == Patient.id)
+                    .where(EmergencyRequest.id == assignment.emergency_request_id)
+                )
+                return owner == identity.user_id
+            return False
         if kind == "request":
             request = db.get(EmergencyRequest, target)
             if request is None:

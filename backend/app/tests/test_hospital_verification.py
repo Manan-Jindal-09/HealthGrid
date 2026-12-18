@@ -10,13 +10,12 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.database.models import HospitalVerificationReview
-from app.main import app
 from app.tests.helpers import (
-    CSRF_HEADERS,
     LoggedIn,
     login,
     register_hospital,
     staff_session,
+    thread_client,
 )
 
 pytestmark = pytest.mark.integration
@@ -258,7 +257,7 @@ def test_two_reviewers_cannot_both_decide(
     barrier = threading.Barrier(2)
 
     def decide(who: LoggedIn, body: dict) -> None:
-        with TestClient(app, headers=CSRF_HEADERS) as client:
+        with thread_client() as client:
             barrier.wait()
             response = client.post(
                 f"/api/verification/hospitals/{hospital_id}/review", json=body, headers=who.headers

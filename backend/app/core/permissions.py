@@ -45,6 +45,8 @@ class Permission(StrEnum):
     RESOURCE_MANAGE_OWN = "resource:manage_own"  # Stage 3
     EMERGENCY_READ_HOSPITAL = "emergency:read_hospital"  # Stage 4/5
     EMERGENCY_RESPOND_HOSPITAL = "emergency:respond_hospital"  # Stage 4/5
+    AMBULANCE_FLEET_MANAGE_OWN = "ambulance:fleet_manage_own"  # Stage 7: own fleet + crews
+    AMBULANCE_DISPATCH_OWN = "ambulance:dispatch_own"  # Stage 7: own fleet to own requests
 
     # ----- Ambulance operator (always scoped to their own ambulance) -----
     AMBULANCE_READ_OWN = "ambulance:read_own"  # Stage 7
@@ -81,6 +83,8 @@ ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {
         Permission.RESOURCE_MANAGE_OWN,
         Permission.EMERGENCY_READ_HOSPITAL,
         Permission.EMERGENCY_RESPOND_HOSPITAL,
+        Permission.AMBULANCE_FLEET_MANAGE_OWN,
+        Permission.AMBULANCE_DISPATCH_OWN,
         Permission.HOSPITAL_SEARCH,
         Permission.RESOURCE_READ_PUBLIC,
     },

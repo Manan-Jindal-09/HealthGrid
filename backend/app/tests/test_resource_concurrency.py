@@ -14,14 +14,13 @@ from sqlalchemy.orm import Session
 
 from app.core.permissions import UserRole
 from app.database.models import HealthcareResource, HealthcareResourceHistory
-from app.main import app
 from app.tests.helpers import (
-    CSRF_HEADERS,
     LoggedIn,
     create_hospital,
     create_resource,
     create_user,
     login,
+    thread_client,
 )
 
 pytestmark = pytest.mark.integration
@@ -41,7 +40,7 @@ def _run_together(*jobs) -> None:  # type: ignore[no-untyped-def]
 
     def wrap(job):  # type: ignore[no-untyped-def]
         def run() -> None:
-            with TestClient(app, headers=CSRF_HEADERS) as client:
+            with thread_client() as client:
                 barrier.wait()
                 job(client)
 

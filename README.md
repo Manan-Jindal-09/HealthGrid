@@ -30,8 +30,8 @@ crews coordinate pickups and hospital arrivals with live GPS tracking.
 | ✅ Resource management (beds, ICU, ventilators, oxygen, diagnostics, facilities) with history, freshness and verification, concurrency-safe updates | 3 |
 | ✅ Patient profile, location, emergency requests and tracking, hospital discovery with filters, distance and map, hospital request review | 4 |
 | ✅ WebSocket real-time sync (resources, emergency requests, verification) with reconnect and state recovery | 5 |
-| Intelligent hospital matching: hard filters, scoring, ranking, explanations, re-evaluation | 6 |
-| Ambulance assignment, GPS tracking, OSRM routing, ETA, alternative destination workflow | 7 |
+| ✅ Intelligent hospital matching: hard filters, scoring, ranking, explanations, re-evaluation | 6 |
+| ✅ Ambulance fleet, explicit dispatch, operator accept/reject, trip state machine, live GPS tracking, route and ETA (OSRM or straight-line fallback) — alternative destination workflow not yet built | 7 |
 | Full test suite, CI/CD, deployment, demo | 8 |
 
 ## Two-portal architecture
@@ -178,7 +178,7 @@ Only patients can sign up publicly. The other roles are created in controlled wa
 | Role | How to create one (from `backend/`) |
 |---|---|
 | Patient | Open http://localhost:5173/register |
-| Ambulance operator | `.\venv\Scripts\python.exe -m app.cli invite-operator --email crew@example.com`, then open the printed link (single use, 72 hours) |
+| Ambulance operator | `.\venv\Scripts\python.exe -m app.cli invite-operator --email crew@example.com --hospital <registration number>`, then open the printed link (single use, 72 hours); the operator joins that hospital's fleet |
 | Verification staff | `.\venv\Scripts\python.exe -m app.cli create-verification-staff --email staff@example.com --full-name "Staff Name"` (prompts for the password) |
 | Hospital admin | Open http://localhost:5173/register/hospital: registers the hospital (pending) and its first admin together |
 
@@ -255,6 +255,29 @@ cd backend
 ```
 
 Rerun with `--refresh` to reset their quantities and update times.
+
+### Ambulance coordination (Stage 7)
+
+1. **Fleet:** as a hospital admin open **Ambulances** → *Register ambulance* (number,
+   registration, type, recorded equipment, optional station location). Invite an operator with
+   `python -m app.cli invite-operator --email … --hospital <registration number>`, then pick
+   them as the ambulance's crew.
+2. **Operator on duty:** the operator signs in → `/operator/dashboard` → *Go on duty*.
+3. **Dispatch:** a patient may *Ask for an ambulance* on their request (this only notifies the
+   hospital). The hospital accepts the request, then *Dispatch an ambulance* lists the fleet
+   with reasons why an ambulance can or cannot go. The admin chooses one; nothing is
+   dispatched automatically.
+4. **Trip:** the operator accepts (or declines with a reason) within 10 minutes, then steps
+   through *Start → Arrived at pickup → Patient on board → Depart → Arrived at hospital →
+   Complete*. The hospital can cancel before pickup and confirm arrival or completion.
+5. **Live tracking:** on an accepted trip the operator presses *Start sharing location* (browser
+   permission). The patient (`/patient/ambulance/:id`) and the hospital see the marker move.
+   Positions older than 60 s are shown as "last known", never as live. With `OSRM_BASE_URL` set
+   the route and an ETA (no live traffic) appear. Otherwise distances are straight-line and no
+   ETA is shown.
+6. **Retention:** run `python -m app.cli purge-locations` daily (default: keep 30 days).
+
+Details: [docs/ambulance-coordination.md](docs/ambulance-coordination.md).
 
 ### Tests and checks
 
@@ -334,7 +357,7 @@ first, or set `BACKEND_PORT=8001`.
 4. ✅ Patient portal (profile, location, emergency requests, discovery)
 5. ✅ Real-time infrastructure (WebSockets, live freshness)
 6. ✅ Intelligent hospital matching (explainable scoring, comparison, live outdated banner)
-7. Ambulance coordination and routing (OSRM)
+7. ✅ Ambulance coordination (fleet, dispatch, live GPS tracking, route/ETA)
 8. Testing, CI/CD and deployment
 
 Progress is tracked in [docs/PROGRESS.md](docs/PROGRESS.md).

@@ -4,12 +4,12 @@ _Last updated: 2026-12-18_
 
 ## Current position
 
-- **Completed stages:** Stage 1 ✅ · Stage 2 ✅ · Stage 3 ✅ · Stage 4 ✅ · Stage 5 ✅ · Stage 6 — Matching ✅
+- **Completed stages:** Stage 1 ✅ · Stage 2 ✅ · Stage 3 ✅ · Stage 4 ✅ · Stage 5 ✅ · Stage 6 ✅ · Stage 7 — Ambulance coordination ✅ (destination-change workflow pending)
 - **Branches (stacked, none merged into `main` yet):** `main` (`af0a2ef`) ←
   `feat/stage-2-auth` (`e37434a`) ← `feat/stage-3-hospitals` (`7716b5c`) ←
   `feat/stage-4-patient-portal` (`10e555a`) ← `feat/stage-5-realtime` (`b163a9d`) ←
-  `feat/stage-6-matching` (Stage 6 commit)
-- **Next stage:** Stage 7 — Ambulance Coordination and Live GPS Tracking. Waiting for the owner's go-ahead.
+  `feat/stage-6-matching` (`489ad58`) ← `feat/stage-7-ambulance` (Stage 7 commit)
+- **Next stage:** Stage 8 — Final Integration, Testing and Deployment. Waiting for the owner's go-ahead.
 
 ## STAGE 1 — PROJECT FOUNDATION ✅
 
@@ -211,10 +211,48 @@ see the open items.
 | E2E (browser) | Admin (127.0.0.1) adds oxygen beds to the excluded E2E hospital → patient page (not reloaded) shows "Recommendations may be outdated — Availability at Riverside Care Hospital (synthetic E2E) changed"; no automatic re-run. Refresh → 5 confirmed, that hospital ranked 2 | ✅ |
 | E2E (browser) | Send to rank 2 via confirm dialog ("Sending is not an acceptance") → request "Waiting for hospital review"; the hospital's requests page lists ER-261217-8VE6Y7 as waiting | ✅ |
 
+## STAGE 7 — AMBULANCE COORDINATION AND LIVE GPS TRACKING ✅
+
+- [✓] 7.1 Inspection: Stages 1–6 verified (404 backend + 145 frontend tests at `489ad58`); branch `feat/stage-7-ambulance`; operator role, invitations, emergency state machine, WebSocket layer, PostGIS and OSRM settings present
+- [✓] 7.2 Models + migration `0006`: `ambulance_operators`, `ambulances`, `ambulance_assignments` (partial unique indexes), append-only `ambulance_assignment_history`, `ambulance_location_history`, `emergency_requests.ambulance_requested_at`
+- [✓] 7.3 Fleet management (own hospital), operator self-service and duty, CLI onboarding (`invite-operator --hospital`, `affiliate-operator`, `suspend-operator`, `reinstate-operator`)
+- [✓] 7.4 Dispatch: patient may ask; hospital admin dispatches from an eligible list for an accepted request; row locks + unique indexes; assignment state machine with history, lazy 10-minute acceptance expiry, cancel/complete links to the emergency request
+- [✓] 7.5 GPS ingestion (validation, ordering, stale/inaccurate/clock-skew, rate limit), thinned history, retention purge, `ambulance.location_updated` on `assignment:{id}` only
+- [✓] 7.6 Route/ETA via OSRM `route` (cached 60 s) with straight-line fallback and no invented ETA
+- [✓] 7.7 UIs: operator view (dashboard, assignments, trip with accept/reject, status steps, location sharing), hospital fleet/dispatch/trips, patient "ask for an ambulance" + live tracking page; one shared `TripPanel`/`TripMap`
+- [✓] 7.8 Tests, browser E2E with a controlled synthetic GPS harness, docs (`docs/ambulance-coordination.md`), commit
+- [ ] 7.9 Alternative destination / destination-change workflow (spec Module 6 item 12): **not built**, needs the owner's decision
+
+### Verified results (2026-12-18)
+
+| Check | Result |
+|---|---|
+| Backend `ruff check app` / `ruff format --check app` | All checks passed / all files formatted |
+| `alembic check` | No new upgrade operations detected |
+| Backend `pytest` | **455 passed** (12 min 41 s; 51 ambulance tests). One earlier run had 1 flaky failure, fixed as B-38 |
+| Frontend `npm run lint` / `npm run typecheck` | 0 warnings, 0 errors / clean |
+| Frontend `npm test` | 157 passed (20 files), incl. 12 new ambulance tests |
+| Frontend `npm run build` | Succeeded |
+
+**Browser E2E** (in-app browser + controlled synthetic GPS harness; request ER-261217-C2JZEG at
+"Riverside Care Hospital (synthetic E2E)"):
+
+1. Patient asked for an ambulance → hospital saw the request live; no promise shown to the patient.
+2. Admin registered AMB-E2E-701 (ALS, oxygen + stretcher) in the UI and set an invited operator as crew.
+3. Dispatch list showed "Not available: Operator is off duty"; after *Go on duty* it refreshed live (bug B-36 fixed here).
+4. Dispatched with a note → operator saw it live, accepted, started.
+5. *Start sharing location* in the in-app browser: permission denied → honest error, status "Not sharing".
+6. Harness posted synthetic fixes as the operator → patient page "Live · updated 0 s ago", marker moved, straight-line leg shown, no ETA (OSRM not configured).
+7. No fixes for > 60 s → "Location is temporarily unavailable", "Last known position", marker labelled last known.
+8. Privacy: verification staff 403 on trip and route; patient sees no trail, no crew contact, no dispatcher note, position rounded to 4 decimals.
+9. Arrived at pickup → on board → depart → arrived at hospital → completed: each step appeared live on the patient page.
+10. GPS after completion → 409 `tracking_not_allowed`; patient page "Tracking has ended for this trip."
+11. Hospital then completed the emergency request (`completed`).
+
 ## Pending
 
 ### Later stages
-- [ ] Stage 7 — Ambulance Coordination
+- [ ] Stage 7 follow-up — alternative destination workflow (owner decision)
 - [ ] Stage 8 — Testing and Deployment (includes Content-Security-Policy, proxy headers, email delivery decision)
 
 ### Open items needing the owner
@@ -227,7 +265,9 @@ see the open items.
 - [ ] Optional: the Stage 5 browser test added request ER-261217-C2JZEG (accepted) for the synthetic patient and changed the synthetic hospital's ICU counts.
 - [ ] Check whether OpenStreetMap tiles load in your normal browser (they were blocked by a certificate error in the in-app browser).
 - [ ] Optional: the Stage 6 browser test seeded 8 synthetic hospitals (`SYN-PUNE-001…008`, approved by `nora.staff.e2e3@`), added an oxygen-bed resource to "Riverside Care Hospital (synthetic E2E)" and sent request ER-261217-8VE6Y7 to it (waiting for review).
-- [ ] Decide whether to run a self-hosted OSRM server for travel-time estimates (`OSRM_BASE_URL`); Stage 7 routing needs one anyway.
+- [ ] Decide whether to run a self-hosted OSRM server for travel-time estimates (`OSRM_BASE_URL`); without one Stage 7 shows straight-line distances and no ETA.
+- [ ] Schedule `python -m app.cli purge-locations` daily (location history retention, 30 days by default).
+- [ ] Optional: the Stage 7 browser test added operator `ravi.operator.e2e7@example.com` and ambulance `AMB-E2E-701` to "Riverside Care Hospital (synthetic E2E)" and ran one synthetic trip for ER-261217-C2JZEG.
 - [ ] Review the initial matching weights (35/25/15/10/10/5) with qualified personnel before any real use.
 - [ ] Optional: the Stage 3 browser test left a synthetic approved hospital ("Riverside Care
   Hospital (synthetic E2E)") with admin `ritu.admin.e2e3@` and staff `nora.staff.e2e3@healthgrid.example`
@@ -272,6 +312,14 @@ see the open items.
 | B-28 | 6.5 | Lint: filters restored from the stored run with `setState` inside an effect | State adjusted during render, once per stored run | Fixed |
 | B-29 | 6.7 | Found in the browser: "1 beds reported available" and "Only 1 bed of ICU beds" | Singular units; warning reads "Only 1 bed reported available for ICU beds; it may be taken before arrival" | Fixed + tested |
 | B-30 | 6.7 | Found in the browser: adding the missing resource to an *excluded* hospital did not mark results outdated (only listed hospitals were watched) | Page also subscribes to excluded hospitals' public channels | Fixed + tested + verified |
+| B-31 | 7.3 | Redis rejected the operator invitation payload: hash values cannot be `None` (no hospital) | Empty string for "no hospital"; parsed back to `None` | Fixed + tested |
+| B-32 | 7.3 | Operator registration answered 409: the `ambulance_operators` row was inserted before its `users` row (no ORM relationship to order the inserts) | Flush the user first, then add the profile | Fixed + tested |
+| B-33 | 7.4 | Dispatch failed: copying a loaded geography value into another column needs Shapely (not installed) | Points built with `point(lat, lon)` from the column properties | Fixed + tested |
+| B-34 | 7.4 | Eligible-ambulance query: "Can't determine which FROM clause to join from" | Pickup point as a scalar subquery, explicit `select_from(Ambulance)` | Fixed + tested |
+| B-35 | 7.7 | Lint: `Date.now()` during render in the trip panel; helper functions exported next to components | Ref starts at 0; helpers moved to `utils/location.ts` | Fixed |
+| B-36 | 7.8 | Found in the browser: the dispatch list did not refresh when the crew went on duty (duty changes published nothing) | Duty change publishes `ambulance.updated` for the crewed ambulance to its hospital; regression test | Fixed + tested + verified |
+| B-37 | 7.8 | Found in the browser: a disabled "Go on duty" button was shown to an operator on a trip | Button hidden while assigned / on a trip | Fixed |
+| B-38 | 7.8 | Flaky Stage 3 concurrency test (1 of 455 failed once): each worker thread's `TestClient` ran the app lifespan, and the first shutdown closed the shared Redis pool under the others (`'NoneType' object has no attribute 'readline'`) | Worker threads use `helpers.thread_client()` (no lifespan); 4 test files; re-run twice with thread exceptions as errors | Fixed + tested |
 
 ## Architectural decisions
 
@@ -304,6 +352,11 @@ Stage 6: deterministic rule-based matching, no ML · pure engine core with batch
 facts · provisional list for stale/unknown/disputed data · OSRM ETA optional, never scored ·
 append-only JSON snapshot per run · patient selects through the existing workflow, live
 "outdated" banner without automatic re-run (AD-53 … AD-58). Details: `docs/matching-engine.md`.
+Stage 7: explicit hospital dispatch only, one active trip per ambulance/operator/request ·
+assignment state machine with append-only history · operator-started browser GPS, validated
+and ordered on the server · thinned history with 30-day purge · positions only to trip
+participants · OSRM or straight-line, never an invented ETA · stale positions never shown as
+live (AD-59 … AD-65). Details: `docs/ambulance-coordination.md`.
 
 ## Important configuration
 

@@ -158,3 +158,99 @@ def hospital_verification_changed(
         EventType.HOSPITAL_VERIFICATION_CHANGED,
         data,
     )
+
+
+# ---------------------------------------------------------------------------
+# Ambulance coordination (Stage 7)
+# ---------------------------------------------------------------------------
+
+_ASSIGNMENT_EVENTS = {
+    "pending_operator_acceptance": EventType.AMBULANCE_ASSIGNMENT_CREATED,
+    "accepted": EventType.AMBULANCE_ASSIGNMENT_ACCEPTED,
+    "rejected": EventType.AMBULANCE_ASSIGNMENT_REJECTED,
+    "en_route_to_pickup": EventType.AMBULANCE_EN_ROUTE_TO_PICKUP,
+    "arrived_at_pickup": EventType.AMBULANCE_ARRIVED_AT_PICKUP,
+    "patient_onboard": EventType.AMBULANCE_PATIENT_ONBOARD,
+    "en_route_to_hospital": EventType.AMBULANCE_EN_ROUTE_TO_HOSPITAL,
+    "arrived_at_hospital": EventType.AMBULANCE_ARRIVED_AT_HOSPITAL,
+    "completed": EventType.AMBULANCE_TRIP_COMPLETED,
+    "cancelled": EventType.AMBULANCE_ASSIGNMENT_CANCELLED,
+}
+
+
+def ambulance_assignment_changed(
+    *,
+    assignment_id: uuid.UUID,
+    request_id: uuid.UUID,
+    hospital_id: uuid.UUID,
+    ambulance_id: uuid.UUID,
+    ambulance_number: str,
+    status: str,
+    previous_status: str | None,
+    version: int,
+    patient_user_id: uuid.UUID | None,
+    operator_user_id: uuid.UUID | None,
+) -> None:
+    """To the patient, the dispatching hospital and the operator. Ids and status only:
+    no coordinates, no reasons, no medical details (clients re-read via REST)."""
+    targets = [
+        channels.assignment(assignment_id),
+        channels.request(request_id),
+        channels.hospital(hospital_id),
+    ]
+    if patient_user_id is not None:
+        targets.append(channels.user(patient_user_id))
+    if operator_user_id is not None:
+        targets.append(channels.user(operator_user_id))
+    publish(
+        targets,
+        _ASSIGNMENT_EVENTS[status],
+        {
+            "assignment_id": str(assignment_id),
+            "request_id": str(request_id),
+            "hospital_id": str(hospital_id),
+            "ambulance_id": str(ambulance_id),
+            "ambulance_number": ambulance_number,
+            "status": status,
+            "previous_status": previous_status,
+            "version": version,
+        },
+    )
+
+
+def ambulance_location_updated(data: dict[str, Any], assignment_id: uuid.UUID) -> None:
+    """Only to subscribers of this trip's channel (patient, hospital, operator), each
+    checked on subscription. Coordinates are rounded to ~10 m; no patient data."""
+    publish([channels.assignment(assignment_id)], EventType.AMBULANCE_LOCATION_UPDATED, data)
+
+
+def ambulance_requested(request: EmergencyRequest, patient_user_id: uuid.UUID) -> None:
+    targets = [channels.user(patient_user_id), channels.request(request.id)]
+    if request.hospital_id is not None:
+        targets.append(channels.hospital(request.hospital_id))
+    publish(
+        targets,
+        EventType.AMBULANCE_REQUESTED,
+        {
+            "request_id": str(request.id),
+            "request_number": request.request_number,
+            "hospital_id": str(request.hospital_id) if request.hospital_id else None,
+            "ambulance_requested_at": _iso(request.ambulance_requested_at),
+        },
+    )
+
+
+def ambulance_updated(
+    hospital_id: uuid.UUID, ambulance_id: uuid.UUID, status: str, version: int
+) -> None:
+    """Fleet changes (status, crew, details) to the owning hospital's admins only."""
+    publish(
+        [channels.hospital(hospital_id)],
+        EventType.AMBULANCE_UPDATED,
+        {
+            "hospital_id": str(hospital_id),
+            "ambulance_id": str(ambulance_id),
+            "status": status,
+            "version": version,
+        },
+    )

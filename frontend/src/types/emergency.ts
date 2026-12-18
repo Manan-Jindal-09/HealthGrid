@@ -86,6 +86,13 @@ export interface EmergencyRequestSummary {
   is_active: boolean
 }
 
+/** Stage 7: ambulance state of a request (the trip has its own page). */
+export interface RequestAmbulanceInfo {
+  requested_at: string | null
+  assignment_id: string | null
+  assignment_status: string | null
+}
+
 export interface EmergencyRequestDetail extends EmergencyRequestSummary {
   description: string | null
   symptoms_summary: string | null
@@ -103,6 +110,7 @@ export interface EmergencyRequestDetail extends EmergencyRequestSummary {
   closed_at: string | null
   cancelled_at: string | null
   allowed_actions: ('cancel' | 'select_hospital')[]
+  ambulance: RequestAmbulanceInfo
   history: StatusHistoryEntry[]
 }
 
@@ -154,5 +162,6 @@ export interface HospitalRequestDetail extends HospitalRequestSummary {
   responded_at: string | null
   closed_at: string | null
   allowed_actions: ('accept' | 'decline' | 'complete')[]
+  ambulance: RequestAmbulanceInfo
   history: StatusHistoryEntry[]
 }

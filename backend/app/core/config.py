@@ -161,6 +161,29 @@ class Settings(BaseSettings):
     osrm_max_routes: int = Field(default=5, ge=0, le=25)
     osrm_cache_seconds: int = Field(default=300, ge=0, le=3600)
 
+    # ---------- Stage 7: ambulance coordination and GPS ----------
+    # An assignment not accepted within this time is cancelled automatically.
+    ambulance_accept_minutes: int = Field(default=10, ge=1, le=120)
+    # Suggested client intervals (seconds) while moving / stationary.
+    gps_interval_moving_seconds: int = Field(default=5, ge=2, le=60)
+    gps_interval_stationary_seconds: int = Field(default=15, ge=5, le=300)
+    # Server-side limit per operator account (updates per minute).
+    gps_updates_per_minute: int = Field(default=30, ge=1, le=120)
+    # Fixes older than this (by device time) or further in the future are not used.
+    gps_max_age_seconds: int = Field(default=120, ge=10, le=3600)
+    gps_max_future_seconds: int = Field(default=30, ge=0, le=300)
+    # Fixes less accurate than this are not used.
+    gps_max_accuracy_m: float = Field(default=1000, gt=0, le=10000)
+    # Trail thinning: keep a point when the ambulance moved this far or this long passed.
+    gps_history_min_distance_m: float = Field(default=25, ge=0, le=1000)
+    gps_history_min_interval_seconds: int = Field(default=30, ge=0, le=600)
+    # Location shown as "temporarily unavailable" after this long without a fix.
+    gps_stale_after_seconds: int = Field(default=60, ge=10, le=3600)
+    # Trip trails are deleted after this many days (python -m app.cli purge-locations).
+    location_history_retention_days: int = Field(default=30, ge=1, le=365)
+    # Route cache; origins rounded to ~100 m, so moving recalculates the route.
+    route_cache_seconds: int = Field(default=60, ge=0, le=3600)
+
     @model_validator(mode="after")
     def _forbid_placeholder_secrets_outside_dev(self) -> "Settings":
         if self.environment in ("staging", "production"):

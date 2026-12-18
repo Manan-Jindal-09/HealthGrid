@@ -52,6 +52,7 @@ from app.database.models import (
 )
 from app.modules.emergencies.schemas import (
     AcceptRequest,
+    AmbulanceInfo,
     CancelRequest,
     CompleteRequest,
     DeclineRequest,
@@ -129,6 +130,17 @@ def _record(
             actor_role=actor.role if actor else None,
             change_reason=reason,
         )
+    )
+
+
+def _ambulance_info(db: Session, request: EmergencyRequest) -> AmbulanceInfo:
+    from app.modules.ambulances.assignments import assignment_ref_for_request
+
+    ref = assignment_ref_for_request(db, request.id)
+    return AmbulanceInfo(
+        requested_at=request.ambulance_requested_at,
+        assignment_id=ref[0] if ref else None,
+        assignment_status=ref[1].value if ref else None,
     )
 
 
@@ -422,6 +434,7 @@ def _patient_detail(db: Session, request: EmergencyRequest) -> EmergencyRequestD
         closed_at=request.closed_at,
         cancelled_at=request.cancelled_at,
         allowed_actions=_patient_actions(request),
+        ambulance=_ambulance_info(db, request),
         history=_history(db, request, viewer=UserRole.PATIENT),
     )
 
@@ -493,11 +506,18 @@ def cancel_own(
     request = _own_request(db, patient, request_id, for_update=True)
     _raise_if_expired(db, request)
     previous = request.status
+    # Stage 7: an ambulance on the way is called off in the same transaction; once the
+    # patient is on board the request cannot be cancelled (409).
+    from app.modules.ambulances import assignments as ambulance_assignments
+
+    trip = ambulance_assignments.cancel_for_emergency_cancellation(db, request, user)
     _transition(db, request, "cancel", user, data.reason or "Cancelled by the patient.")
     request.cancelled_at = _now()
     request.cancellation_reason = data.reason
     db.commit()
     _publish(db, request, previous)
+    if trip is not None:
+        ambulance_assignments.publish_change(db, trip[0], trip[1])
     logger.info("Emergency request cancelled by patient id=%s", request.id)
     return _patient_detail(db, request)
 
@@ -607,6 +627,7 @@ def _hospital_detail(db: Session, request: EmergencyRequest) -> HospitalRequestD
         responded_at=request.responded_at,
         closed_at=request.closed_at,
         allowed_actions=_hospital_actions(request),
+        ambulance=_ambulance_info(db, request),
         history=_history(db, request, viewer=UserRole.HOSPITAL_ADMIN),
     )
 
@@ -703,9 +724,12 @@ def decline(
 def complete(
     db: Session, user: User, request_id: uuid.UUID, data: CompleteRequest
 ) -> HospitalRequestDetail:
+    from app.modules.ambulances import assignments as ambulance_assignments
+
     request = _respond(
         db, user, request_id, "complete", data.note or "Marked completed by the hospital."
     )
+    ambulance_assignments.ensure_no_active_trip(db, request)
     db.commit()
     _publish(db, request, S.ACCEPTED)
     logger.info("Emergency request completed id=%s hospital_id=%s", request.id, user.hospital_id)
