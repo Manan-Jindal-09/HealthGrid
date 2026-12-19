@@ -41,6 +41,13 @@ services:
   db:
     image: postgis/postgis:16-3.5
     restart: unless-stopped
+    # The entrypoint starts as root only to fix the data directory's ownership, then steps
+    # down to the postgres user (uid 999): keep just the capabilities that needs (Part 11).
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     environment:
       POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
       POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
@@ -57,8 +64,13 @@ services:
       start_period: 30s
 
   redis:
+    <<: *hardening
     image: redis:7-alpine
     restart: unless-stopped
+    # The "sh -c" command bypasses the image entrypoint's step-down from root, so run as
+    # the image's redis user directly (Part 11, B-55). An existing volume written by root
+    # needs a one-time ownership fix: see docs/DEPLOYMENT.md.
+    user: "999:1000"
     # AOF persistence keeps sessions (refresh tokens) across restarts. Password required.
     command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
     environment:
@@ -101,6 +113,10 @@ services:
       - --forwarded-allow-ips=*
       - --no-server-header
       - --timeout-graceful-shutdown=20
+      # uvicorn's supervisor kills a worker that misses one health ping (default 5 s) and
+      # drops its in-flight requests (502 at nginx). On a CPU-starved host an Argon2 login or
+      # registration can delay the reply that long (Part 11, B-52), so allow 30 s.
+      - --timeout-worker-healthcheck=${BACKEND_WORKER_HEALTHCHECK_TIMEOUT:-30}
     environment: *backend-env
     read_only: true
     tmpfs:
@@ -130,8 +146,7 @@ services:
     ports:
       - "${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-8080}:8080"
     networks: [web]
-    security_opt:
-      - no-new-privileges:true
+    <<: *hardening
     depends_on:
       backend:
         condition: service_healthy

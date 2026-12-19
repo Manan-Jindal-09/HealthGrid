@@ -109,10 +109,17 @@ Each control below names where it lives and which tests exercise it.
 
 ## 6. Infrastructure
 
-- Containers run as non-root:
+- Containers run as non-root (verified in Part 11 from `/proc/1/status` in each container:
+  every process non-root, effective capabilities `0`):
   - backend: user `healthgrid` (uid 1000), read-only root filesystem, tmpfs `/tmp`
-  - web: `nginx-unprivileged`, port 8080
-- All services: `no-new-privileges`, `cap_drop: ALL`.
+  - web: `nginx-unprivileged` (uid 101), port 8080
+  - redis: the image's `redis` user (uid 999). **Before Part 11 it ran as root** because the
+    `sh -c` command skips the entrypoint's step-down (B-55, fixed)
+  - db: the entrypoint starts as root only to fix the data directory, then runs as `postgres`
+    (uid 999)
+- `no-new-privileges` and `cap_drop: ALL` on backend, migrate, web and redis. The db keeps
+  only `CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID` for its entrypoint. (Before Part 11 this
+  line claimed "all services", which was not true for db, redis and web: B-56.)
 - PostgreSQL and Redis publish **no** ports. They sit on an `internal: true` network.
 - Redis requires a password (`REDIS_PASSWORD`, `--requirepass`). AOF persistence.
 - Secrets come only from `.env.production` (git-ignored). Compose fails fast when one is empty.

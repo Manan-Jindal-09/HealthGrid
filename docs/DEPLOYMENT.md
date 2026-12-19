@@ -64,6 +64,7 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 | `FRONTEND_URL`, `BACKEND_CORS_ORIGINS` | yes | Your public origin, `https://…`. Plain `http://` is accepted only for `localhost`. |
 | `HTTP_BIND` / `HTTP_PORT` | no | Where `web` listens on the host (default `127.0.0.1:8080`). |
 | `BACKEND_WORKERS` | no | uvicorn processes (default 2). Each has its own DB pool (5 + 10 overflow). |
+| `BACKEND_WORKER_HEALTHCHECK_TIMEOUT` | no | Seconds uvicorn waits for a worker health ping before killing it (default 30; uvicorn default 5 dropped in-flight requests on a busy host, B-52). |
 | `LOG_FORMAT` / `LOG_LEVEL` | no | `json` / `INFO` by default in production. |
 | `API_DOCS_ENABLED` | no | Swagger/ReDoc, off by default in production. |
 | `OSRM_BASE_URL` | no | Self-hosted OSRM for road routes and ETA. Empty means straight-line distances and no ETA. |
@@ -190,6 +191,18 @@ with code 1001 during the restart. They reconnect and reload state from REST.
 Tag images for rollback: set `BACKEND_IMAGE=healthgrid-backend:<git-sha>` and
 `WEB_IMAGE=healthgrid-web:<git-sha>` in `.env.production` for each release, so the previous
 tag stays on the host.
+
+**Upgrading a stack created before Part 11.** Redis now runs as the image's `redis` user
+(uid 999, gid 1000) instead of root, with `cap_drop: ALL`. Its volume still holds files that
+the old root process wrote, so fix their ownership once, with Redis stopped, before `up`:
+
+```sh
+docker compose -f docker-compose.prod.yml --env-file .env.production stop redis
+docker run --rm -v <project>_redis_data:/data redis:7-alpine chown -R 999:1000 /data
+```
+
+(`docker volume ls` shows the volume name.) Without this step Redis cannot open its AOF
+files and the backend reports `redis: down` on `/api/health/ready`.
 
 ## 10. Rollback
 
