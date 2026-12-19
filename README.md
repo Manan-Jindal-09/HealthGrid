@@ -334,6 +334,19 @@ npm run typecheck
 npm run build
 ```
 
+Live end-to-end and load checks (Part 11) run against a **throwaway** stack seeded with
+synthetic data, never against real data. They are documented in
+`docs/PART_11_TEST_RESULTS.md`:
+
+```powershell
+# isolated stack seeded with database/seed_demo.py, frontend dev server on 5174
+backend\venv\Scripts\python.exe scripts\e2e_live_smoke.py --base-url http://localhost:5174
+# production test stack (nginx on 8088), bootstrapped through the API and the CLI
+backend\venv\Scripts\python.exe scripts\e2e_prod_bootstrap.py --base-url http://127.0.0.1:8088
+backend\venv\Scripts\python.exe scripts\e2e_live_smoke.py --base-url http://127.0.0.1:8088 --origin http://localhost:8088
+backend\venv\Scripts\python.exe scripts\load_test.py --base-url http://127.0.0.1:8088 --users 20 --duration 60
+```
+
 ### Useful database commands
 
 ```powershell
@@ -418,6 +431,9 @@ updates, rollback), [docs/DATABASE_BACKUP_AND_RECOVERY.md](docs/DATABASE_BACKUP_
 | Wrong Python version in venv | Delete `backend/venv` and recreate with `py -3.12 -m venv venv`. |
 | `403 csrf_check_failed` when calling login/refresh/logout by hand | Send the header `X-Requested-With: XMLHttpRequest`. In Swagger UI, type `XMLHttpRequest` into the `x-requested-with` field. |
 | `429 too_many_requests` | Rate limit reached; wait for the time in `Retry-After`. |
+| "Could not load this data" on Nearby hospitals after pulling Part 10 | The database is behind: run `.\venv\Scripts\alembic.exe upgrade head` in `backend/`. |
+| "Cannot reach the HealthGrid API" | The backend is not running (after a restart, start Docker Desktop, `docker compose up -d`, then uvicorn). |
+| Redis unhealthy after upgrading a production stack from before Part 11 | One-time volume ownership fix: DEPLOYMENT.md §9. |
 | Signed out after `docker compose down -v` | Sessions live in Redis; deleting the volume signs everyone out (expected). |
 | `503 session_store_unavailable` | Redis is down; start it with `docker compose up -d`. |
 
@@ -433,6 +449,7 @@ updates, rollback), [docs/DATABASE_BACKUP_AND_RECOVERY.md](docs/DATABASE_BACKUP_
 8. ✅ Production readiness (tests, CI pipeline, Docker deployment, backups, docs). A public deployment is still pending.
 9. ✅ Final feature completion (destination changes, audit log, matching review)
 10. ✅ Automatic nearby hospital discovery (OpenStreetMap), deduplication, discovery ranking
+11. ✅ Complete system audit: live E2E for all roles, browser sweep, production stack, backup/restore, load test, 6 fixes (`docs/PART_11_*.md`)
 
 Progress is tracked in [docs/PROGRESS.md](docs/PROGRESS.md).
 

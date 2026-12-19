@@ -1,15 +1,15 @@
 # HealthGrid — Development Progress
 
-_Last updated: 2026-12-18_
+_Last updated: 2026-12-20_
 
 ## Current position
 
-- **Completed stages:** Stage 1 ✅ · Stage 2 ✅ · Stage 3 ✅ · Stage 4 ✅ · Stage 5 ✅ · Stage 6 ✅ · Stage 7 ✅ · Stage 8 — Production readiness ✅ (verified locally; not deployed) · Stage 9 — Final feature completion ✅ · Part 10 — Automatic hospital discovery ✅ (local)
+- **Completed stages:** Stage 1 ✅ · Stage 2 ✅ · Stage 3 ✅ · Stage 4 ✅ · Stage 5 ✅ · Stage 6 ✅ · Stage 7 ✅ · Stage 8 — Production readiness ✅ (verified locally; not deployed) · Stage 9 — Final feature completion ✅ · Part 10 — Automatic hospital discovery ✅ (local) · Part 11 — System audit ✅ (local)
 - **Branches (stacked, none merged into `main` yet):** `main` (`af0a2ef`) ←
   `feat/stage-2-auth` (`e37434a`) ← `feat/stage-3-hospitals` (`7716b5c`) ←
   `feat/stage-4-patient-portal` (`10e555a`) ← `feat/stage-5-realtime` (`b163a9d`) ←
   `feat/stage-6-matching` (`489ad58`) ← `feat/stage-7-ambulance` (`6f64ccc`) ←
-  `feat/part-8-production-readiness` (Stage 8 commits) ← `feat/part-9-final-completion` (Stage 9 commits) ← `feat/part-10-hospital-discovery` (Part 10 commits)
+  `feat/part-8-production-readiness` (Stage 8 commits) ← `feat/part-9-final-completion` (Stage 9 commits) ← `feat/part-10-hospital-discovery` (Part 10 commits) ← `feat/part-11-system-audit` (Part 11 commits)
 - **Next:** owner decisions (push to GitHub, first CI run, deployment target, audit retention period, matching weights review with qualified personnel). Nothing is deployed; no external action without approval.
 
 ## STAGE 1 — PROJECT FOUNDATION ✅
@@ -329,6 +329,20 @@ see the open items.
 | Production stack | images rebuilt; `migrate` ran 0007 → 0008; healthy; discovery via nginx: 422 bad radius, 401 anonymous, first answer 0.06 s `refreshing`, then `cached` with 226 hospitals; no coordinates in backend or nginx logs |
 | Backup / restore (PowerShell) | revision 0008; 454 discovered records in both |
 
+## PART 11 — COMPLETE SYSTEM AUDIT ✅ (local)
+
+- [✓] 11.1 Repository, documentation and environment audit: `docs/PART_11_SYSTEM_AUDIT.md` (inventory, generated API inventory of 112 routes with their guards, database audit)
+- [✓] 11.2 Read-only integrity checks on the development database (no findings); constraints and append-only triggers proven on a throwaway DB
+- [✓] 11.3 Live end-to-end script for all four roles (`scripts/e2e_live_smoke.py`) on an isolated stack (throwaway `hg_e2e`) and through nginx on the production test stack; production bootstrap without the demo seeder (`scripts/e2e_prod_bootstrap.py`)
+- [✓] 11.4 Browser sweep of every portal page for all four roles at 1024/768/375 px
+- [✓] 11.5 Fixes: B-51 logout via bearer token, B-52 uvicorn worker health-check timeout, B-53 LIKE wildcard escaping, B-54 journey test parameter, B-55 Redis as root, B-56 container hardening claims (`docs/PART_11_BUG_REGISTER.md`). No P0/P1 found
+- [✓] 11.6 Production stack, backup/restore (PowerShell + sh), modest load test (`scripts/load_test.py`)
+- [✓] 11.7 Reports: `PART_11_SYSTEM_AUDIT.md`, `PART_11_BUG_REGISTER.md`, `PART_11_TEST_RESULTS.md`, `PART_11_REGRESSION_REPORT.md`
+- [ ] 11.8 Push / merge / deploy — owner approval needed
+
+Results: see `docs/PART_11_TEST_RESULTS.md` (numbers) and `docs/PART_11_REGRESSION_REPORT.md`
+(final regression and Part 1–10 comparison).
+
 ## Pending
 
 ### Later stages
@@ -346,6 +360,8 @@ see the open items.
 - [ ] Decide whether to run a self-hosted OSRM server for travel-time estimates (`OSRM_BASE_URL`); without one Stage 7 shows straight-line distances and no ETA.
 - [ ] Schedule `python -m app.cli purge-locations` daily (location history retention, 30 days by default).
 - [ ] Optional: the Stage 7 browser test added operator `ravi.operator.e2e7@example.com` and ambulance `AMB-E2E-701` to "Riverside Care Hospital (synthetic E2E)" and ran one synthetic trip for ER-261217-C2JZEG.
+- [ ] Existing production deployments created before Part 11: one-time `chown` of the Redis volume before upgrading (DEPLOYMENT.md §9). None exists yet.
+- [ ] Optional: drop the throwaway Part 11 databases `hg_e2e` (development container) if no longer wanted; the prod-test stack holds synthetic Part 11 accounts.
 - [ ] Review the initial matching weights (35/25/15/10/10/5) with qualified personnel before any real use.
 - [ ] Optional: the Stage 3 browser test left a synthetic approved hospital ("Riverside Care
   Hospital (synthetic E2E)") with admin `ritu.admin.e2e3@` and staff `nora.staff.e2e3@healthgrid.example`
@@ -410,6 +426,12 @@ see the open items.
 | B-48 | 10.9 | Public Overpass needed 41-52 s per area; a synchronous refresh blocked the patient's request past the 8 s client timeout | Refresh moved to background threads; `refreshing` status; the page reloads every 5 s | Fixed + tested |
 | B-49 | 10.9 | Result limit (nearest 100 of 229) dropped all verified partners in central Pune | `_limit` always keeps partners | Fixed + regression test |
 | B-50 | 10.9 | `test_open_connection_closes_when_session_is_revoked` failed once in the full run: with `WS_SESSION_CHECK_SECONDS=0`, `elapsed > 0` was false within one Windows clock tick (~15.6 ms), so the session check was skipped | `>=` (a threshold of 0 checks every message) | Fixed (Stage 5 code) |
+| B-51 | 11.5 | Logout did not end the session when the refresh cookie was not sent (Secure cookie over plain HTTP): the access token stayed valid until expiry | Logout also revokes the session named by a valid bearer token (`sid`) | Fixed (Stage 2 code) |
+| B-52 | 11.6 | 502 from nginx on a registration: uvicorn's supervisor killed a busy worker that missed a 5 s health ping on a CPU-starved host | `--timeout-worker-healthcheck=${BACKEND_WORKER_HEALTHCHECK_TIMEOUT:-30}` in the production command | Fixed (Stage 8 config) |
+| B-53 | 11.5 | `%` and `_` in search text acted as LIKE wildcards (`q=%` listed everything) | `app/core/search.py`, escaped patterns at all 8 call sites | Fixed (Stages 3–10 code) |
+| B-54 | 11.5 | Journey test 1 filtered with `?search=` (unknown parameter), so it never exercised the filter | Uses `q` | Fixed (test) |
+| B-55 | 11.6 | Redis in the production stack ran as root with default capabilities (the `sh -c` command skips the entrypoint's step-down) | `user: "999:1000"` + hardening anchor; one-time volume chown documented | Fixed (Stage 8 config) |
+| B-56 | 11.6 | SECURITY_REVIEW claimed `cap_drop: ALL` on all services; db, redis and web lacked it | web and redis hardened, db keeps 5 entrypoint capabilities; doc corrected | Fixed (config + docs) |
 
 ## Architectural decisions
 

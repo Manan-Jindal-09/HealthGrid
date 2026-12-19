@@ -52,6 +52,8 @@ Read these before any change:
   `.\venv\Scripts\alembic.exe revision --autogenerate -m "..."` then review, then
   `alembic upgrade head`; regenerate `database/schema.sql` afterwards.
 - Type hints everywhere. Lint/format: `.\venv\Scripts\ruff.exe check app` and `ruff format app`.
+- User-typed search text in `LIKE`/`ILIKE` goes through `app/core/search.py` (`contains`,
+  `exact`) with `escape=LIKE_ESCAPE`; never build `f"%{q}%"` by hand.
 - Tests: `.\venv\Scripts\python.exe -m pytest` (integration tests marked `integration`
   need the containers). Tests run against `healthgrid_test_db` and Redis DB 1 / prefix
   `hgtest` (set in `app/tests/conftest.py`); never point tests at development data. Shared
@@ -75,6 +77,8 @@ Read these before any change:
 - Redis keys always go through `app/core/redis_keys.redis_key(...)` (prefix per environment).
 - Anything that must end a user's sessions calls `sessions.revoke_all_for_user` and bumps
   `users.token_version`.
+- Logout revokes the session named by the refresh cookie and by a valid bearer token (`sid`);
+  keep both paths (a `Secure` cookie is not sent over plain HTTP).
 - Account administration that has no portal (staff accounts, operator invitations,
   activation) goes into `app/cli.py`, not into an admin UI (no admin command center).
 
@@ -177,7 +181,10 @@ Read these before any change:
   `_enforce_safe_deployment_settings`, with a test in `test_config.py`.
 - Production stack: `docker-compose.prod.yml`. Only `web` publishes a port; `db`/`redis` stay
   on the internal `data` network. Migrations run only in the one-shot `migrate` service (the
-  image CMD never migrates). Containers stay non-root with `cap_drop: ALL`.
+  image CMD never migrates). Containers stay non-root with `cap_drop: ALL` (db keeps only the
+  five capabilities its entrypoint needs; Redis runs as uid 999 because its `sh -c` command
+  skips the entrypoint's step-down). Verify with `/proc/1/status` after compose changes. Keep
+  `--timeout-worker-healthcheck` on the multi-worker uvicorn command.
 - Validate nginx changes with `nginx -t` in the `nginxinc/nginx-unprivileged` image. New
   external hosts (tiles, APIs) must be added to the CSP in `frontend/nginx/security-headers.inc`.
 - Backups: `scripts/backup-db.*`. Restores go only into a NEW database (`scripts/restore-db.*`).
@@ -186,6 +193,8 @@ Read these before any change:
 - Demo data: `database/seed_demo.py` (synthetic, idempotent, refuses staging/production).
 - Never deploy, push or create cloud resources without the owner's explicit approval. Never
   claim CI passed or a deployment works without seeing it.
+- Live E2E (`scripts/e2e_live_smoke.py`), prod bootstrap and load test (`scripts/load_test.py`)
+  write synthetic data: run them only against a throwaway database or the prod-test stack.
 
 ## Destination change, audit and matching rules (Stage 9)
 

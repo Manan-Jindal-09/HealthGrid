@@ -1,6 +1,6 @@
-# HealthGrid: project completion report (Stages 8, 9 and 10)
+# HealthGrid: project completion report (Stages 8, 9, 10 and 11)
 
-Date: 2026-12-19 · Branch: `feat/part-10-hospital-discovery` (based on `a481926`, Part 9).
+Date: 2026-12-20 · Branch: `feat/part-11-system-audit` (based on `fef6cc7`, Part 10).
 This report states what was **observed**. Nothing here is a claim of a public deployment,
 of a GitHub CI run, or of a penetration test. None of those has happened.
 
@@ -84,7 +84,21 @@ Per-module detail: [FINAL_IMPLEMENTATION_AUDIT.md](FINAL_IMPLEMENTATION_AUDIT.md
 
 ## 4. Test results (actual runs, 2026-12-18)
 
-### Part 10 (current)
+### Part 11 system audit (current)
+
+| Test category | Total | Passed | Failed | Skipped |
+|---|---:|---:|---:|---:|
+| Backend (pytest, final) | 568 | 568 | 0 | 0 |
+| Frontend (vitest) | 178 | 178 | 0 | 0 |
+| Integration journeys (in backend total) | 8 | 8 | 0 | 0 |
+| Live E2E checks (isolated + nginx, per run) | 80 | 80 | 0 | 0 |
+| Security checks | 20 | 20 | 0 | 0 |
+| Production smoke | 11 | 11 | 0 | 0 |
+
+Six defects fixed (B-51 … B-56, none P0/P1): `PART_11_BUG_REGISTER.md`. Details and load test:
+`PART_11_TEST_RESULTS.md`.
+
+### Part 10
 
 | Test category | Total | Passed | Failed | Skipped |
 |---|---:|---:|---:|---:|
@@ -200,4 +214,6 @@ on GitHub**, because nothing has been pushed yet (authentication blocked).
   - email delivery
   - external pen test
   - legal and privacy review
-- Performance: a load test on staging; optional bundle split; optional OSRM.
+- Performance: a modest local load test was run in Part 11 (20 users, 0 errors); a load test
+  on staging hardware is still needed before any capacity claim; optional bundle split;
+  optional OSRM.

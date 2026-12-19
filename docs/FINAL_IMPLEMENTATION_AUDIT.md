@@ -1,4 +1,4 @@
-# Final implementation audit (Stage 8, updated in Stages 9 and 10)
+# Final implementation audit (Stage 8, updated in Stages 9, 10 and 11)
 
 Audit date: 2026-12-18. Branch `feat/part-8-production-readiness`, based on `6f64ccc`
 (Stage 7). Method:
@@ -96,4 +96,19 @@ the coordinate properties; regression test `test_distances_are_geodesic_metres`.
 | External provider | None (OSRM optional) | Overpass with tile cache, background refresh, stale fallback | Live integration verified against the public instance (slow: 41-52 s per area) |
 
 Not built: city/PIN-code search (no geocoder), self-hosted Overpass.
+
+## 7. Part 11 update (2026-12-20, branch `feat/part-11-system-audit`)
+
+A full system audit re-verified every module by running it (details:
+`PART_11_SYSTEM_AUDIT.md`, numbers: `PART_11_TEST_RESULTS.md`). Every module in §1 stays
+**Complete and verified**; no P0 or P1 defect was found. Fixed in Part 11:
+
+| Item | Finding | Now | Status |
+|---|---|---|---|
+| Logout (B-51) | Session survived when the refresh cookie was not sent | Bearer token's session revoked too | Complete and verified |
+| Production backend (B-52) | Busy worker killed by uvicorn's 5 s health ping → 502 | 30 s, configurable | Complete and verified (load-dependent, not reproducible on demand) |
+| Search (B-53) | `%`/`_` acted as wildcards | Escaped everywhere | Complete and verified |
+| Redis container (B-55) | Ran as root with default capabilities | uid 999, `cap_drop: ALL` | Complete and verified |
+| Container hardening docs (B-56) | Claimed for all services | Matches the configuration | Complete and verified |
+| Load testing (§4 "still open") | Not done | Modest local load test (20 users, 60 s, two configurations) | Done locally; no staging environment, not a capacity claim |
 
