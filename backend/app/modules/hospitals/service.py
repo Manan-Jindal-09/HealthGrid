@@ -21,6 +21,7 @@ from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedEr
 from app.core.geo import geography_point, point
 from app.core.pagination import Page, PageParams, build_page, count_rows
 from app.core.permissions import UserRole
+from app.core.search import LIKE_ESCAPE, contains, exact
 from app.core.security import hash_password
 from app.database.errors import violated_constraint
 from app.database.models import (
@@ -439,12 +440,17 @@ def _apply_discovery_filters(
     verified_resources: bool | None,
 ) -> Select[Any]:
     if q:
-        pattern = f"%{q.strip()}%"
-        statement = statement.where(or_(Hospital.name.ilike(pattern), Hospital.city.ilike(pattern)))
+        pattern = contains(q)
+        statement = statement.where(
+            or_(
+                Hospital.name.ilike(pattern, escape=LIKE_ESCAPE),
+                Hospital.city.ilike(pattern, escape=LIKE_ESCAPE),
+            )
+        )
     if city:
-        statement = statement.where(Hospital.city.ilike(city.strip()))
+        statement = statement.where(Hospital.city.ilike(exact(city), escape=LIKE_ESCAPE))
     if state:
-        statement = statement.where(Hospital.state.ilike(state.strip()))
+        statement = statement.where(Hospital.state.ilike(exact(state), escape=LIKE_ESCAPE))
     if hospital_type:
         statement = statement.where(Hospital.hospital_type == hospital_type)
     if ownership_type:
@@ -457,11 +463,11 @@ def _apply_discovery_filters(
                 Department.hospital_id == Hospital.id,
                 Department.is_active,
                 Department.deleted_at.is_(None),
-                Department.name.ilike(f"%{department.strip()}%"),
+                Department.name.ilike(contains(department), escape=LIKE_ESCAPE),
             )
         )
     if specialization:
-        pattern = f"%{specialization.strip()}%"
+        pattern = contains(specialization)
         statement = statement.where(
             exists().where(
                 Specialist.hospital_id == Hospital.id,
@@ -470,7 +476,10 @@ def _apply_discovery_filters(
                 Specialist.deleted_at.is_(None),
                 Department.is_active,
                 Department.deleted_at.is_(None),
-                or_(Specialist.specialization.ilike(pattern), Specialist.full_name.ilike(pattern)),
+                or_(
+                    Specialist.specialization.ilike(pattern, escape=LIKE_ESCAPE),
+                    Specialist.full_name.ilike(pattern, escape=LIKE_ESCAPE),
+                ),
             )
         )
     if resource_category:

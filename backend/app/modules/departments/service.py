@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, NotFoundError
+from app.core.search import LIKE_ESCAPE, contains
 from app.database.errors import violated_constraint
 from app.database.models import Department, Specialist, User
 from app.modules.departments.schemas import (
@@ -129,7 +130,7 @@ def list_own(
         Department.hospital_id == user.hospital_id, Department.deleted_at.is_(None)
     )
     if q:
-        statement = statement.where(Department.name.ilike(f"%{q.strip()}%"))
+        statement = statement.where(Department.name.ilike(contains(q), escape=LIKE_ESCAPE))
     if not include_inactive:
         statement = statement.where(Department.is_active)
     # Active departments first, then by name.

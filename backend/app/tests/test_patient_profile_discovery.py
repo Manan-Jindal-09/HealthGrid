@@ -259,3 +259,23 @@ def test_public_hospital_detail_never_includes_patient_data(
         )
     )
     assert "SECRET-NOTE" not in text and "90000 11111" not in text
+
+
+def test_search_text_wildcards_match_literally(api: TestClient, db: Session) -> None:
+    """Part 11 (B-53): ``%`` and ``_`` typed into a search box are literal characters,
+    not LIKE wildcards (``q=%`` used to list every hospital)."""
+    create_hospital(db, name="Alpha Care (synthetic)", city="Pune")
+    create_hospital(db, name="Beta_Clinic (synthetic)", city="Pune")
+
+    def names(**params: str) -> list[str]:
+        response = api.get("/api/hospitals", params=params)
+        assert response.status_code == 200, response.text
+        return sorted(item["name"] for item in response.json()["items"])
+
+    assert names(q="%") == []
+    # "_" is literal: "Beta_Clinic" contains "a_C", "Alpha Care" only matched the old wildcard.
+    assert names(q="a_c") == ["Beta_Clinic (synthetic)"]
+    assert names(q="Beta_C") == ["Beta_Clinic (synthetic)"]
+    assert names(q="alpha") == ["Alpha Care (synthetic)"]
+    assert names(city="P%") == []
+    assert len(names(city="pune")) == 2  # exact city match stays case-insensitive

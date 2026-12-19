@@ -42,6 +42,7 @@ from sqlalchemy.orm import Session
 from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError
 from app.core.geo import geography_point, point
 from app.core.permissions import UserRole
+from app.core.search import LIKE_ESCAPE, contains
 from app.database.models import (
     Ambulance,
     AmbulanceAssignment,
@@ -375,8 +376,13 @@ def destination_options(
     )
     text = (query or "").strip()
     if text:
-        like = f"%{text.replace('%', '').replace('_', '')}%"
-        statement = statement.where(or_(Hospital.name.ilike(like), Hospital.city.ilike(like)))
+        like = contains(text)
+        statement = statement.where(
+            or_(
+                Hospital.name.ilike(like, escape=LIKE_ESCAPE),
+                Hospital.city.ilike(like, escape=LIKE_ESCAPE),
+            )
+        )
     return [
         DestinationOption(
             hospital_id=hospital.id,

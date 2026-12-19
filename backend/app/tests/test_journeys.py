@@ -154,7 +154,7 @@ def test_journey_patient_emergency_request(api: TestClient, db: Session) -> None
     assert profile["city"] == "Pune"
 
     # Discovery: the approved hospital is listed and its details are public.
-    listing = _ok(api.get("/api/hospitals", params={"search": "Journey"}, headers=patient.headers))
+    listing = _ok(api.get("/api/hospitals", params={"q": "Journey"}, headers=patient.headers))
     assert hospital_id in json.dumps(listing)
     _ok(api.get(f"/api/hospitals/{hospital_id}", headers=patient.headers))
 

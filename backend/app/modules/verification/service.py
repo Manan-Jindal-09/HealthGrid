@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from app.core.exceptions import ConflictError, NotFoundError
 from app.core.pagination import Page, PageParams, build_page, count_rows
 from app.core.permissions import UserRole
+from app.core.search import LIKE_ESCAPE, contains
 from app.database.models import (
     HealthcareResource,
     Hospital,
@@ -134,12 +135,12 @@ def list_hospitals(
 ) -> Page[VerificationHospitalItem]:
     statement = select(Hospital).where(Hospital.verification_status.in_(statuses or OPEN_STATUSES))
     if q:
-        pattern = f"%{q.strip()}%"
+        pattern = contains(q)
         statement = statement.where(
             or_(
-                Hospital.name.ilike(pattern),
-                Hospital.city.ilike(pattern),
-                Hospital.registration_number.ilike(pattern),
+                Hospital.name.ilike(pattern, escape=LIKE_ESCAPE),
+                Hospital.city.ilike(pattern, escape=LIKE_ESCAPE),
+                Hospital.registration_number.ilike(pattern, escape=LIKE_ESCAPE),
             )
         )
     total = count_rows(db, statement)

@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError, NotFoundError
 from app.core.pagination import Page, PageParams, build_page, count_rows
+from app.core.search import LIKE_ESCAPE, contains
 from app.database.models import Department, Specialist, SpecialistAvailability, User
 from app.modules.hospitals.service import (
     ensure_hospital_writable,
@@ -115,9 +116,12 @@ def list_own(
     if availability_status is not None:
         statement = statement.where(Specialist.availability_status == availability_status)
     if q:
-        pattern = f"%{q.strip()}%"
+        pattern = contains(q)
         statement = statement.where(
-            or_(Specialist.full_name.ilike(pattern), Specialist.specialization.ilike(pattern))
+            or_(
+                Specialist.full_name.ilike(pattern, escape=LIKE_ESCAPE),
+                Specialist.specialization.ilike(pattern, escape=LIKE_ESCAPE),
+            )
         )
     if not include_inactive:
         statement = statement.where(Specialist.is_active)

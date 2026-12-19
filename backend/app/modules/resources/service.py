@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.exceptions import ConflictError, NotFoundError, ValidationFailedError
 from app.core.pagination import Page, PageParams, build_page, count_rows
+from app.core.search import LIKE_ESCAPE, exact
 from app.database.errors import violated_constraint
 from app.database.models import (
     HealthcareResource,
@@ -813,9 +814,9 @@ def public_search(
     if category is not None:
         statement = statement.where(R.category == category)
     if city:
-        statement = statement.where(Hospital.city.ilike(city.strip()))
+        statement = statement.where(Hospital.city.ilike(exact(city), escape=LIKE_ESCAPE))
     if state:
-        statement = statement.where(Hospital.state.ilike(state.strip()))
+        statement = statement.where(Hospital.state.ilike(exact(state), escape=LIKE_ESCAPE))
     if min_available is not None:
         statement = statement.where(
             R.tracking_mode == TrackingMode.COUNT, R.available_quantity >= min_available

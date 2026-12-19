@@ -31,6 +31,7 @@ from app.core.config import get_settings
 from app.core.exceptions import ConflictError, NotFoundError, ValidationFailedError
 from app.core.geo import geography_point, point
 from app.core.rate_limit import hit
+from app.core.search import LIKE_ESCAPE, contains
 from app.database.connection import SessionLocal
 from app.database.models import (
     DiscoveredHospital,
@@ -434,7 +435,7 @@ def _partner_items(
         func.ST_DWithin(Hospital.location, origin, radius_m),
     )
     if q:
-        statement = statement.where(Hospital.name.ilike(f"%{q}%"))
+        statement = statement.where(Hospital.name.ilike(contains(q), escape=LIKE_ESCAPE))
     if facility == "clinic":
         statement = statement.where(Hospital.hospital_type == HospitalType.CLINIC)
     elif facility == "hospital":
@@ -503,7 +504,7 @@ def _discovered_items(
 ) -> list[NearbyHospital]:
     statement, distance = _discovered_query(origin, radius_m)
     if q:
-        statement = statement.where(DH.name.ilike(f"%{q}%"))
+        statement = statement.where(DH.name.ilike(contains(q), escape=LIKE_ESCAPE))
     if emergency_only:
         statement = statement.where(DH.emergency == "yes")
     rows = db.execute(statement.order_by(distance, DH.id).limit(limit)).all()
