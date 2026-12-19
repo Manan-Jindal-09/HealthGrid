@@ -29,6 +29,7 @@ from app.core.security import (
     TokenExpiredError,
     create_access_token,
     create_refresh_token,
+    decode_access_token,
     decode_refresh_token,
     hash_password,
     password_needs_rehash,
@@ -430,25 +431,37 @@ def refresh_session(db: Session, refresh_token: str | None, *, client_ip: str) -
             )
 
 
-def logout(refresh_token: str | None) -> None:
-    """Revoke the login session (the whole token family) of the cookie's token.
+def logout(refresh_token: str | None, access_token: str | None = None) -> None:
+    """Revoke the login session (the whole token family) being signed out.
 
-    Idempotent: a missing, expired or invalid cookie simply means "already signed out".
+    The session is identified by the refresh cookie and, when the request also carries a
+    valid access token, by that token's ``sid`` (which is the same family id). Using both
+    means signing out still ends the session when the browser did not send the cookie
+    (a ``Secure`` cookie over plain HTTP, a blocked third-party cookie, a cleared cookie
+    jar). Idempotent: missing, expired or invalid tokens simply mean "already signed out".
     """
-    if not refresh_token:
-        return
-    try:
-        claims = decode_refresh_token(refresh_token)
-    except TokenError:
-        return
-    sessions.revoke_family(claims.family_id, user_id=claims.user_id, reason="logout")
-    logger.info("Logout user_id=%s", claims.user_id)
-    audit.record_separately(
-        AuditAction.LOGOUT,
-        resource_type="session",
-        actor_user_id=claims.user_id,
-        description="Signed out.",
-    )
+    targets: dict[str, uuid.UUID] = {}
+    if refresh_token:
+        try:
+            refresh_claims = decode_refresh_token(refresh_token)
+            targets[refresh_claims.family_id] = refresh_claims.user_id
+        except TokenError:
+            pass
+    if access_token:
+        try:
+            access_claims = decode_access_token(access_token)
+            targets.setdefault(access_claims.session_id, access_claims.user_id)
+        except TokenError:
+            pass
+    for family_id, user_id in targets.items():
+        sessions.revoke_family(family_id, user_id=user_id, reason="logout")
+        logger.info("Logout user_id=%s", user_id)
+        audit.record_separately(
+            AuditAction.LOGOUT,
+            resource_type="session",
+            actor_user_id=user_id,
+            description="Signed out.",
+        )
 
 
 # ---------------------------------------------------------------------------

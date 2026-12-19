@@ -8,6 +8,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials
 
 from app.core.exceptions import UnauthorizedError, build_error_response
 from app.core.openapi import errors
@@ -15,7 +16,7 @@ from app.core.permissions import permissions_for
 from app.core.rate_limit import client_ip
 from app.database.connection import DbSession
 from app.modules.auth import service
-from app.modules.auth.dependencies import CurrentUser
+from app.modules.auth.dependencies import CurrentUser, bearer_scheme
 from app.modules.auth.schemas import (
     ChangePasswordRequest,
     CurrentUserResponse,
@@ -155,10 +156,21 @@ def refresh(
 
 
 @router.post("/logout", response_model=MessageResponse, summary="Sign out")
-def logout(request: Request, response: Response, _: CsrfProtected) -> MessageResponse:
+def logout(
+    request: Request,
+    response: Response,
+    _: CsrfProtected,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+) -> MessageResponse:
     """Revokes this login session (all refresh tokens of its family, and its access
-    tokens) and clears the cookie. Safe to call when already signed out."""
-    service.logout(read_refresh_cookie(request))
+    tokens) and clears the cookie. The session is found from the refresh cookie and, if
+    present, the bearer access token. Safe to call when already signed out."""
+    access_token = (
+        credentials.credentials
+        if credentials is not None and credentials.scheme.lower() == "bearer"
+        else None
+    )
+    service.logout(read_refresh_cookie(request), access_token)
     clear_refresh_cookie(response)
     return MessageResponse(message="You have been signed out.")
 

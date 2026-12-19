@@ -336,6 +336,36 @@ def test_logout_only_ends_its_own_session(api: TestClient) -> None:
     assert api.post("/api/auth/refresh").status_code == 200
 
 
+def test_logout_without_cookie_revokes_the_bearer_tokens_session(api: TestClient) -> None:
+    """Part 11 (B-51): a sign-out that reaches the API without the refresh cookie (a
+    Secure cookie over plain HTTP, a cleared cookie jar) still ends the session named by
+    the access token, and only that session."""
+    register_patient(api)
+    other = login(api, EMAIL)
+    other_cookie = refresh_cookie(api)
+    api.cookies.clear()
+    session = login(api, EMAIL)
+    cookie = refresh_cookie(api)
+    api.cookies.clear()  # the browser did not send the cookie
+
+    response = api.post("/api/auth/logout", headers=session.headers)
+
+    assert response.status_code == 200
+    me = api.get("/api/auth/me", headers=session.headers)
+    assert me.status_code == 401 and me.json()["error"]["code"] == "session_revoked"
+    use_refresh_cookie(api, cookie or "")
+    assert api.post("/api/auth/refresh").json()["error"]["code"] == "session_revoked"
+    # The user's other session is untouched.
+    assert api.get("/api/auth/me", headers=other.headers).status_code == 200
+    use_refresh_cookie(api, other_cookie or "")
+    assert api.post("/api/auth/refresh").status_code == 200
+
+
+def test_logout_with_an_invalid_bearer_token_is_harmless(api: TestClient) -> None:
+    response = api.post("/api/auth/logout", headers={"Authorization": "Bearer not-a-jwt"})
+    assert response.status_code == 200
+
+
 def test_logout_without_a_session_is_harmless(api: TestClient) -> None:
     response = api.post("/api/auth/logout")
     assert response.status_code == 200
