@@ -1,6 +1,7 @@
 import { ArrowLeft, Construction } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
+import { useAuth } from '../hooks/useAuth'
 import { Card } from './ui/Card'
 import { StageBadge } from './ui/StageBadge'
 
@@ -25,6 +26,7 @@ export function PortalPlaceholder({
   stage,
   plannedCapabilities,
 }: PortalPlaceholderProps) {
+  const { user } = useAuth()
   return (
     <div className="mx-auto max-w-3xl">
       <Link
@@ -54,8 +56,9 @@ export function PortalPlaceholder({
         <div className="mt-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
           <Construction className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
           <p>
-            This portal is not built yet. Sign-in and role-based access arrive in Stage 2; the
-            features below are delivered in Stage {stage}.
+            {user ? `You are signed in as ${user.full_name}. ` : ''}
+            This portal’s features are delivered in Stage {stage}. Until then this page lists what
+            is planned; nothing here is simulated.
           </p>
         </div>
 

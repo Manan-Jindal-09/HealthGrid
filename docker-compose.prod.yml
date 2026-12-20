@@ -1,0 +1,165 @@
+# HealthGrid production stack (Stage 8). Separate from docker-compose.yml (local development).
+#
+#   docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+#
+# Only the web container publishes a port. PostgreSQL and Redis sit on an internal network
+# with no published ports. Migrations run once, in their own container, before the API starts.
+# TLS is terminated in front of the web container (see docs/DEPLOYMENT.md).
+
+name: ${COMPOSE_PROJECT_NAME:-healthgrid-prod}
+
+x-backend-env: &backend-env
+  ENVIRONMENT: ${ENVIRONMENT:-production}
+  SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
+  BACKEND_CORS_ORIGINS: ${BACKEND_CORS_ORIGINS:?BACKEND_CORS_ORIGINS is required}
+  FRONTEND_URL: ${FRONTEND_URL:?FRONTEND_URL is required}
+  POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+  POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+  POSTGRES_HOST: db
+  POSTGRES_PORT: "5432"
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  LOG_FORMAT: ${LOG_FORMAT:-json}
+  API_DOCS_ENABLED: ${API_DOCS_ENABLED:-false}
+  OSRM_BASE_URL: ${OSRM_BASE_URL:-}
+  HOSPITAL_DISCOVERY_ENABLED: ${HOSPITAL_DISCOVERY_ENABLED:-true}
+  OVERPASS_API_URL: ${OVERPASS_API_URL:-https://overpass-api.de/api/interpreter}
+  OVERPASS_TIMEOUT_SECONDS: ${OVERPASS_TIMEOUT_SECONDS:-60}
+  OVERPASS_MAX_REQUESTS_PER_MINUTE: ${OVERPASS_MAX_REQUESTS_PER_MINUTE:-6}
+  HOSPITAL_DISCOVERY_CACHE_TTL: ${HOSPITAL_DISCOVERY_CACHE_TTL:-86400}
+
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+services:
+  db:
+    image: postgis/postgis:16-3.5
+    restart: unless-stopped
+    # The entrypoint starts as root only to fix the data directory's ownership, then steps
+    # down to the postgres user (uid 999): keep just the capabilities that needs (Part 11).
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks: [data]
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  redis:
+    <<: *hardening
+    image: redis:7-alpine
+    restart: unless-stopped
+    # The "sh -c" command bypasses the image entrypoint's step-down from root, so run as
+    # the image's redis user directly (Part 11, B-55). An existing volume written by root
+    # needs a one-time ownership fix: see docs/DEPLOYMENT.md.
+    user: "999:1000"
+    # AOF persistence keeps sessions (refresh tokens) across restarts. Password required.
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+    volumes:
+      - redis_data:/data
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  migrate:
+    <<: *hardening
+    build:
+      context: ./backend
+    image: ${BACKEND_IMAGE:-healthgrid-backend:latest}
+    command: ["alembic", "upgrade", "head"]
+    environment: *backend-env
+    networks: [data]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backend:
+    <<: *hardening
+    image: ${BACKEND_IMAGE:-healthgrid-backend:latest}
+    restart: unless-stopped
+    # --proxy-headers: client IPs for rate limiting come from X-Forwarded-For set by the web
+    # container. The backend publishes no port; only the web container can reach it.
+    command:
+      - uvicorn
+      - app.main:app
+      - --host=0.0.0.0
+      - --port=8000
+      - --workers=${BACKEND_WORKERS:-2}
+      - --proxy-headers
+      - --forwarded-allow-ips=*
+      - --no-server-header
+      - --timeout-graceful-shutdown=20
+      # uvicorn's supervisor kills a worker that misses one health ping (default 5 s) and
+      # drops its in-flight requests (502 at nginx). On a CPU-starved host an Argon2 login or
+      # registration can delay the reply that long (Part 11, B-52), so allow 30 s.
+      - --timeout-worker-healthcheck=${BACKEND_WORKER_HEALTHCHECK_TIMEOUT:-30}
+    environment: *backend-env
+    read_only: true
+    tmpfs:
+      - /tmp
+    networks: [data, web, egress]
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/ready', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: /api
+        VITE_MAP_TILE_URL: ${VITE_MAP_TILE_URL:-https://tile.openstreetmap.org/{z}/{x}/{y}.png}
+    image: ${WEB_IMAGE:-healthgrid-web:latest}
+    restart: unless-stopped
+    ports:
+      - "${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-8080}:8080"
+    networks: [web]
+    <<: *hardening
+    depends_on:
+      backend:
+        condition: service_healthy
+
+networks:
+  # PostgreSQL + Redis: no route out, nothing published.
+  data:
+    internal: true
+  # web container <-> backend.
+  web: {}
+  # Backend outbound traffic only (OSRM, if configured).
+  egress: {}
+
+volumes:
+  postgres_data:
+  redis_data:

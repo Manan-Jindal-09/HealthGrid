@@ -20,7 +20,9 @@ from app.database.models import Base
 config = context.config
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # disable_existing_loggers=False: running migrations from code (e.g. the test
+    # suite) must not silence the application's own loggers.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # Built from settings; render_as_string keeps special characters escaped.
 # "%" is doubled because Alembic's config is parsed by configparser.

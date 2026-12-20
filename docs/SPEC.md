@@ -479,3 +479,116 @@ The demonstration must use synthetic hospital, patient, and ambulance data. Clea
 13. **Work in small, complete tasks.** Explain → implement → run → test → fix → mark complete → move forward.
 
 Objective: not a prototype of disconnected screens, but a properly integrated, functional, secure and deployable full-stack healthcare coordination platform.
+
+## 12. Implementation Notes (added during development)
+
+These notes record how requirements were realised. They refine the specification without
+changing its scope. Details live in `docs/architecture.md` and `docs/api_documentation.md`.
+
+### Module 1 — Authentication and User Management (Stage 2, complete)
+
+- All suggested APIs exist (`/api/auth/register`, `/login`, `/refresh`, `/logout`, `/me`),
+  plus profile management (`GET/PATCH /api/users/me`, `GET /api/patients/me`), password
+  change, a password-reset workflow and controlled operator onboarding.
+- Access tokens last 15 minutes and are kept in browser memory; refresh tokens last 7 days,
+  live in an HttpOnly cookie, rotate on every use and are tracked in Redis with reuse
+  detection.
+- **Public registration is patient-only.** No one can give themselves a privileged role.
+- **Hospital admin registration is implemented in Stage 3**, together with the hospitals
+  table: one transaction creates a new hospital (pending verification) and its first
+  administrator. Stage 2 does not create placeholder hospitals, and a registration can
+  never claim an existing hospital.
+- **Ambulance operators** join through single-use invitations issued from the command-line
+  tool. Stage 7 links each operator to an approved ambulance registration.
+- **Verification staff** accounts are created only with the command-line tool. They get a
+  limited verification area (`/hospital/verify`), not an admin portal.
+- **Password reset:** no email service is configured yet. In development the reset link is
+  shown on screen and labelled "no email was sent"; this is disabled outside development.
+
+### Module 4 — Patient emergency requests and hospital discovery (Stage 4, complete)
+
+- Patient Portal: dashboard, profile (with completion hint; medical details optional),
+  hospital search with filters and distance, hospital details, OpenStreetMap map, guided
+  7-step request form, request list and tracking with cancellation.
+- Request statuses: submitted, pending_hospital_review, accepted, declined, cancelled,
+  completed, expired. Priority is self-reported and labelled as such everywhere.
+- Hospitals review requests sent to them (accept with note, decline with reason, complete).
+- No automatic hospital matching, recommendation, triage or ambulance dispatch in Stage 4
+  (recommendations arrived in Stage 6; dispatch is Stage 7). Polling was replaced by the
+  Stage 5 WebSocket layer.
+
+### Modules 2 and 3 — Hospitals, verification and resources (Stage 3, complete)
+
+- Hospital registration (`POST /api/auth/register/hospital`) creates a new hospital
+  (pending) and its first administrator in one transaction; registration numbers are unique.
+- Verification states are `pending, under_review, approved, rejected, changes_requested`
+  (the spec's "hospital_verifications" is realised as the append-only
+  `hospital_verification_reviews` history). Verification staff work in a limited
+  `/verification` area, not an admin portal.
+- Resources use a fixed catalogue of 18 types in 7 categories (the 6 required categories
+  plus "other equipment"). Emergency facilities are tracked by operational status, not as
+  beds. Each resource keeps total/occupied/reserved/out-of-service; `available` is generated
+  by the database.
+- Resource verification covers capacity; freshness is computed separately from
+  `last_updated_at` with configurable thresholds (30 and 120 minutes by default).
+- Every resource change is recorded in `healthcare_resource_history` (append-only).
+- Concurrent updates are protected by row locks plus optimistic versions (409 on conflict).
+- Not built (by design): specialist weekly schedules, appointment booking, ownership
+  transfer between administrators.
+
+### Module 7 — Real-time infrastructure (Stage 5, complete)
+
+- WebSockets on `/api/ws` with Redis Pub/Sub fan-out inside the monolith; no notification
+  engine. Events are published only after the database commit and carry minimal,
+  per-audience data; REST stays the source of truth and clients resynchronise after every
+  reconnect (no guaranteed delivery is claimed).
+- Authentication uses a single-use 30-second ticket obtained with the normal access token;
+  subscriptions are authorised on the server with the same ownership rules as REST.
+- The spec's example (ICU 5 → 2) works end to end: validate → transaction → history →
+  commit → event → authorised patient and hospital pages update without refresh. Step 5
+  (matching revalidation) arrives with Stage 6.
+- Audit logging is provided by the append-only per-domain history tables; a generic
+  `audit_logs` table is pending the owner's decision.
+- Details: `docs/realtime.md`.
+
+### Module 5 — Intelligent hospital matching (Stage 6, complete)
+
+- Five stages as specified: requirement extraction (centralised mapping with aliases), hard
+  filtering (approved/active, required resources, department, on-duty/on-call specialist,
+  emergency services, radius), weighted 0–100 scoring, deterministic ranking, explanations.
+- The spec's 4-weight example (capability 35, availability 25, travel time 20, reliability 20)
+  was refined by the Stage 6 brief into six configurable dimensions: availability 35,
+  distance 25, freshness 15, verification 10, department/specialist 10, emergency 5. Travel
+  time is shown when OSRM is configured but not scored (it is only computed for a shortlist).
+- Stale, unknown or disputed availability is never treated as confirmed: such hospitals are
+  listed separately as provisional (or excluded, by configuration).
+- Dynamic re-evaluation: the recommendation page is told live when a listed or excluded
+  hospital's resources change and offers a refresh; it does not re-run on its own.
+- The patient selects the hospital through the existing request workflow; no automatic
+  assignment or acceptance. Every run is stored append-only (`hospital_matching_runs`).
+- Details: `docs/matching-engine.md`.
+
+### Module 6 — Ambulance coordination and routing (Stage 7, complete except destination change)
+
+- Operators join by single-use invitation, attached to a hospital fleet
+  (`invite-operator --hospital`). The spec's "approved ambulance registration" is realised as
+  the hospital's own fleet: the hospital registers ambulances and picks the crew. There is no
+  public operator registration and no separate ambulance portal; the operator view is a
+  role-protected area of the same app.
+- Statuses: the spec's eight ambulance statuses map to the assignment state machine
+  (pending_operator_acceptance, accepted, rejected, en_route_to_pickup, arrived_at_pickup,
+  patient_onboard, en_route_to_hospital, arrived_at_hospital, completed, cancelled) and the
+  derived ambulance statuses (available, assigned, en_route_to_pickup, at_pickup,
+  transporting, at_hospital, out_of_service).
+- Assignment is an explicit hospital decision for an accepted request (the patient can only
+  ask), never automatic. The operator accepts or rejects; one active trip per ambulance,
+  operator and request.
+- GPS: the operator's browser sends positions only after they start sharing on an accepted
+  trip. The server validates, orders and rate-limits them, keeps a thinned 30-day history,
+  and pushes positions over the Stage 5 WebSocket to trip participants only.
+- Routing: OSRM route and ETA when `OSRM_BASE_URL` is configured; otherwise straight-line
+  distances and no ETA. Never traffic-aware, never invented.
+- **Not built yet:** the alternative/destination-change workflow (spec Module 6, item 12, and
+  the dynamic rerouting steps). Today a hospital cancels the trip before pickup and the
+  request goes through the normal flow again. Needs the owner's decision.
+- Details: `docs/ambulance-coordination.md`.

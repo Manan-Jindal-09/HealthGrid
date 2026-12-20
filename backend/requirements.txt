@@ -8,3 +8,7 @@ pydantic==2.14.4
 pydantic-settings==2.16.4
 alembic==1.20.1
 redis==8.2.1
+# Authentication (Stage 2)
+PyJWT==2.15.1
+argon2-cffi==25.1.0
+email-validator==2.4.0

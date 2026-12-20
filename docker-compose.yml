@@ -1,4 +1,4 @@
-# HealthGrid local infrastructure.
+# HealthGrid local infrastructure (development). Production: docker-compose.prod.yml.
 #
 #   docker compose up -d                 -> PostgreSQL/PostGIS + Redis (default)
 #   docker compose --profile app up -d   -> also runs the FastAPI backend in a container
@@ -49,6 +49,8 @@ services:
       context: ./backend
     container_name: healthgrid-backend
     restart: unless-stopped
+    # Development convenience: migrate, then serve (production uses a separate migrate service).
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
     env_file: .env
     environment:
       # Inside the Docker network, services are reached by service name and container port.
@@ -59,7 +61,7 @@ services:
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/ready', timeout=4)"]
       interval: 15s
       timeout: 5s
       retries: 3

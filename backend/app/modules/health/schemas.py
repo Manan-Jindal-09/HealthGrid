@@ -33,3 +33,14 @@ class HealthResponse(BaseModel):
     environment: str
     timestamp: datetime
     dependencies: HealthDependencies
+
+
+class LivenessResponse(BaseModel):
+    status: Literal["alive"] = "alive"
+
+
+class ReadinessResponse(BaseModel):
+    status: Literal["ready", "not_ready"] = Field(
+        description="'ready' only when PostgreSQL/PostGIS and Redis both answer."
+    )
+    checks: dict[str, DependencyStatus]

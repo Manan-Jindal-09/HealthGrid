@@ -1,7 +1,10 @@
 # context/
 
-React context providers shared across the app.
+React context shared across the app.
+
+- `auth-context.ts` - the `AuthContext` object and its value type.
+- `AuthContext.tsx` - `<AuthProvider>`: current user, auth status, login/logout,
+  session restore on page load. Read it with `useAuth()` from `hooks/useAuth.ts`.
 
 Planned:
-- `AuthContext.tsx` (Stage 2) - current user, role, access token, login/logout.
 - `RealtimeContext.tsx` (Stage 5) - single WebSocket connection and channel subscriptions.

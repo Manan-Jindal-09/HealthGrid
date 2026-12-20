@@ -2,8 +2,16 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**"]
   pull_request:
+
+# A newer push to the same branch cancels the older run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   backend:
@@ -48,8 +56,8 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements-dev.txt
       - run: pip install -r requirements-dev.txt
-      - run: ruff check app
-      - run: ruff format --check app
+      - run: ruff check app ../database
+      - run: ruff format --check app ../database
       - run: alembic upgrade head
       - run: alembic check
       - run: pytest
@@ -72,3 +80,62 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  backend-image:
+    name: Backend image (build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --tag healthgrid-backend:ci backend
+
+  production-stack:
+    name: Production stack (compose, migrations, smoke test, backup/restore)
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Throw-away production settings (generated per run, never stored)
+        run: |
+          gen() { python3 -c "import secrets; print(secrets.token_urlsafe(40))"; }
+          {
+            echo "ENVIRONMENT=production"
+            echo "COMPOSE_PROJECT_NAME=healthgrid-ci"
+            echo "FRONTEND_URL=http://localhost:8080"
+            echo "BACKEND_CORS_ORIGINS=http://localhost:8080"
+            echo "SECRET_KEY=$(gen)"
+            echo "POSTGRES_PASSWORD=$(gen)"
+            echo "REDIS_PASSWORD=$(gen)"
+            echo "POSTGRES_DB=healthgrid_db"
+            echo "POSTGRES_USER=healthgrid_user"
+            echo "HTTP_PORT=8080"
+          } > .env.production
+      - name: Validate compose file
+        run: docker compose -f docker-compose.prod.yml --env-file .env.production config --quiet
+      - name: Build and start
+        run: docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build --wait --wait-timeout 300
+      - name: Smoke test through the web container
+        run: |
+          set -eux
+          curl -fsS http://localhost:8080/nginx-health
+          curl -fsS http://localhost:8080/api/health/live
+          curl -fsS http://localhost:8080/api/health/ready | grep -q '"ready"'
+          curl -fsS http://localhost:8080/ | grep -qi '<div id="root">'
+          curl -fsS http://localhost:8080/patient/dashboard | grep -qi '<div id="root">'
+          curl -fsSI http://localhost:8080/ | grep -qi 'content-security-policy'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/docs)" = "404"
+          curl -fsS -X POST http://localhost:8080/api/auth/register -H 'Content-Type: application/json' \
+            -d '{"full_name":"CI Patient (synthetic)","email":"ci.patient@example.com","password":"Ci-Synthetic-2026","role":"patient","accept_terms":true}'
+          curl -fsS -X POST http://localhost:8080/api/auth/login -H 'Content-Type: application/json' \
+            -H 'X-Requested-With: XMLHttpRequest' -H 'Origin: http://localhost:8080' \
+            -d '{"email":"ci.patient@example.com","password":"Ci-Synthetic-2026"}' | grep -q access_token
+      - name: Backup and restore check
+        run: |
+          set -eux
+          sh scripts/backup-db.sh backups
+          sh scripts/restore-db.sh "$(ls backups/*.dump | head -n1)" healthgrid_restore_check
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.prod.yml --env-file .env.production logs --no-color --tail 200
+      - name: Tear down
+        if: always()
+        run: docker compose -f docker-compose.prod.yml --env-file .env.production down -v

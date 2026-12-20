@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ApiError } from '../services/apiClient'
-import { fetchHealth } from '../services/healthService'
+import { ApiError } from '../services/api'
+import { fetchHealth } from '../services/health.service'
 import type { HealthResponse } from '../types/health'
 
 export type HealthState =

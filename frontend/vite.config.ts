@@ -16,12 +16,17 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       strictPort: true,
       proxy: {
-        '/api': { target: proxyTarget, changeOrigin: true },
+        // ws: true forwards the /api/ws WebSocket upgrade (Stage 5) to FastAPI.
+        '/api': { target: proxyTarget, changeOrigin: true, ws: true },
       },
     },
     test: {
       environment: 'jsdom',
       setupFiles: ['./src/test/setup.ts'],
+      // Lazy-loaded routes are compiled on first use, which can take a few seconds.
+      testTimeout: 30000,
+      // Parallel jsdom workers compete for CPU on a cold transform cache.
+      maxWorkers: 4,
       css: false,
     },
   }
